@@ -278,18 +278,28 @@ def save_proof(path: str, proof: bytes) -> None:
 # --- One run -------------------------------------------------------------------
 
 
-def run(request: Request, engine, checker):
-    """Answer one request. Returns the verified result or raises Stop."""
+def read_inputs(request: Request) -> dict:
+    roles = ROLES[request.operation]
+    return {role: read_bounded(role, path) for role, path in zip(roles, request.paths)}
+
+
+def check_saved(request: Request, checker):
+    """Verify a saved proof. The engine is not involved, or even loaded."""
+    deadline = time.monotonic() + RUN_SECONDS
+    inputs = read_inputs(request)
+    proof = read_bounded("proof", request.proof_in)
+    try:
+        return checker.verify(request.operation, inputs, proof, deadline=deadline)
+    except checker.Diagnostic as refusal:
+        raise Stop(_as_failure(refusal)) from None
+
+
+def answer(request: Request, engine, checker):
+    """Find an answer, have it verified, and return the verified result."""
     deadline = time.monotonic() + RUN_SECONDS
     refuse_to_overwrite_an_input(request)
-    inputs = {
-        role: read_bounded(role, path)
-        for role, path in zip(ROLES[request.operation], request.paths)
-    }
+    inputs = read_inputs(request)
     try:
-        if request.proof_in is not None:
-            proof = read_bounded("proof", request.proof_in)
-            return checker.verify(request.operation, inputs, proof, deadline=deadline)
         require_same_reading(engine, checker, request.operation, inputs, deadline)
         proof = engine.run(request.operation, inputs, deadline=deadline)
         result = checker.verify(request.operation, inputs, proof, deadline=deadline)
@@ -312,11 +322,14 @@ def main(argv=None, engine=None, checker=None) -> int:
         return 0
     try:
         request = parse_request(argv)
-        if engine is None:
-            from aclproof import engine
         if checker is None:
             from aclproof import checker
-        result = run(request, engine, checker)
+        if request.proof_in is not None:
+            result = check_saved(request, checker)
+        else:
+            if engine is None:
+                from aclproof import engine
+            result = answer(request, engine, checker)
         output = report(result)
     except Stop as stop:
         _write(sys.stderr, f"{stop.failure}\n{_hint(stop.failure)}")

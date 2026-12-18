@@ -8,6 +8,7 @@ answer comes out.
 
 import ast
 import contextlib
+import hashlib
 import io
 import os
 import subprocess
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from aclproof import cli
 
@@ -295,6 +297,69 @@ class VerifiedAnswers(CommandLine):
         self.assertEqual((status, out[:7]), (0, b"PERMIT:"))
         self.assertEqual(self.engine.calls, [])
         self.assertEqual(self.checker.received_proof, b"saved\n")
+
+
+class SavedProof(CommandLine):
+    """`verify` with the real checker and a proof written by hand, from start to finish.
+
+    The old list denies everything and the new one permits everything, but the
+    ticket asks only for TCP. UDP is the first traffic that changed without being
+    asked for, so it is the witness.
+    """
+
+    def setUp(self):
+        super().setUp()
+        texts = {
+            "old": b"ip access-list extended WEB\ndeny ip any any\n",
+            "new": b"ip access-list extended WEB\npermit ip any any\n",
+            "ticket": b"permit tcp any any\n",
+        }
+        self.files = [self.write(role, text) for role, text in texts.items()]
+        self.records = ['["header",1,2,"check","WEB","ipv4-unfragmented-v1"]']
+        for role, text in texts.items():
+            digest = hashlib.sha256(text).hexdigest()
+            self.records.append(f'["input","{role}",{len(text)},"{digest}"]')
+        for protocol, asked in (("TCP", "true"), ("UDP", "false"), ("ICMP", "false"), ("OTHER", "false")):
+            self.records.append(f'["root","{protocol}"]')
+            self.records.append(f'["leaf",2,null,"deny",2,null,"permit",{asked}]')
+        self.records += [
+            '["witness","UNEXPECTED",17,0,0,0,2,null,"deny","deny",2,null,"permit"]',
+            '["summary","UNEXPECTED",false,4,0,1]',
+            '["end"]',
+        ]
+
+    def verify(self, records):
+        proof = self.write("proof", "".join(f"{r}\n" for r in records).encode())
+        # A None entry makes `import aclproof.engine` fail, so using it would show.
+        with mock.patch.dict(sys.modules, {"aclproof.engine": None}):
+            out, err = io.TextIOWrapper(io.BytesIO()), io.TextIOWrapper(io.BytesIO())
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = cli.main(["verify", "check", *self.files, proof])
+        return status, out.buffer.getvalue(), err.buffer.getvalue()
+
+    def test_an_honest_proof_is_accepted_without_the_engine(self):
+        status, out, err = self.verify(self.records)
+        self.assertEqual((status, err), (1, b""))
+        self.assertEqual(
+            out.decode().splitlines(),
+            [
+                "UNEXPECTED: traffic outside the ticket changed",
+                "UNEXPECTED: udp 0.0.0.0 -> 0.0.0.0 port 0: not in the ticket, "
+                "was denied by old line 2, now permitted by new line 2",
+                "checked independently: 4 regions",
+            ],
+        )
+
+    def test_a_forged_exact_verdict_is_rejected(self):
+        forged = self.records[:12] + ['["summary","EXACT",false,4,0,0]', '["end"]']
+        outcome = self.verify(forged)
+        self.assertNoAnswer(outcome, 3, b"CHECK_FAILED proof:13:1 verification failed witness\n")
+
+    def test_leaving_out_the_other_protocols_is_rejected(self):
+        # Lines 11 and 12 are the OTHER root and its leaf. Without them a proof
+        # would say nothing about 253 of the 256 protocols.
+        outcome = self.verify(self.records[:10] + self.records[12:])
+        self.assertNoAnswer(outcome, 3, b"CHECK_FAILED proof:11:1 verification failed coverage\n")
 
 
 class OldPython(unittest.TestCase):
