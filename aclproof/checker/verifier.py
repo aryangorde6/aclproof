@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from .budget import Budget
 from .decision import SourceWarning
 from .diagnostics import rejected
+from .index import RuleIndex
 from .regions import (
     ROOTS,
     Region,
@@ -15,7 +16,6 @@ from .regions import (
     intersects,
     matches_packet,
     packet_winner,
-    region_winner,
     split_region,
     whole_region,
 )
@@ -135,6 +135,8 @@ class _TreeVerifier:
     ) -> None:
         self.operation = operation
         self.old, self.new = sources.acls
+        self.old_index = RuleIndex(self.old.decisions)
+        self.new_index = RuleIndex(self.new.decisions)
         self.ticket = sources.ticket
         self.reader = reader
         self.budget = budget
@@ -173,10 +175,10 @@ class _TreeVerifier:
         def count() -> None:
             self.budget.compare(record.line)
 
-        old = region_winner(self.old.decisions, root, region, count)
+        old = self.old_index.winner(root, region, count)
         if old is None or record.fields[:3] != tuple(old):
             raise rejected(record.line, "winner")
-        new = region_winner(self.new.decisions, root, region, count)
+        new = self.new_index.winner(root, region, count)
         if new is None or record.fields[3:6] != tuple(new):
             raise rejected(record.line, "winner")
 

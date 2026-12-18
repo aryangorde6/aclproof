@@ -1,4 +1,4 @@
-"""Boxes of packet headers and the first rule that decides each one (§4.5)."""
+"""Boxes of packet headers, and how one rule meets a box or a packet (§4.5)."""
 
 from collections.abc import Callable
 from typing import NamedTuple
@@ -97,26 +97,6 @@ def contains(rule: Decision, root: RootClass, region: Region) -> bool:
             or (rule.port_lo <= region.port_lo and region.port_hi <= rule.port_hi + 1)
         )
     )
-
-
-def region_winner(
-    rules: tuple[Decision, ...],
-    root: RootClass,
-    region: Region,
-    count_comparison: Callable[[], None],
-) -> Winner | None:
-    """The one entry that decides the whole region, or None if there is none.
-
-    The first rule that touches the region must cover all of it. A partial first
-    match is refused even when a later rule has the same action (§4.5 item 3).
-    """
-    for rule in rules:
-        count_comparison()
-        if intersects(rule, root, region):
-            if not contains(rule, root, region):
-                return None
-            return Winner(rule.line, rule.seq, rule.action)
-    return IMPLICIT_DENY
 
 
 def matches_packet(rule: Decision, packet: Packet) -> bool:
