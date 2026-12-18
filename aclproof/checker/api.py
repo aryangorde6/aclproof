@@ -53,9 +53,9 @@ def verify(
 ) -> Verified:
     """Parse the inputs, then accept the proof only if every claim holds (§4.5)."""
     budget = Budget(deadline)
-    sources = parse_sources(operation, inputs, budget)
     if not isinstance(proof, bytes):
         raise usage_error()
+    sources = parse_sources(operation, inputs, budget)
     return verify_proof(operation, inputs, sources, proof, budget)
 
 
