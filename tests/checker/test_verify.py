@@ -405,6 +405,7 @@ class NestedSplitTest(VerifyTestCase):
         "new": HEADER + b"permit tcp any 128.0.0.0 127.255.255.255 range 0 1023\n",
     }
     quiet = '["leaf",2,null,"deny",0,null,"deny",null]'
+    open = '["leaf",2,null,"deny",2,null,"permit",null]'
 
     def records(self, cut=2147483648):
         return [
@@ -414,7 +415,7 @@ class NestedSplitTest(VerifyTestCase):
             '["split","dport",1024]',  # 5
             f'["split","dst",{cut}]',  # 6: ports 0 to 1023
             self.quiet,  # 7: low destinations
-            '["leaf",2,null,"deny",2,null,"permit",null]',  # 8: high destinations
+            self.open,  # 8: high destinations
             self.quiet,  # 9: ports 1024 and up
             '["root","UDP"]', self.quiet,  # 10, 11
             '["root","ICMP"]', self.quiet,  # 12, 13
@@ -441,11 +442,28 @@ class NestedSplitTest(VerifyTestCase):
         for cut in (0, 4294967296):
             self.rejects(self.records(cut=cut), 6, "coverage")
 
-    def test_repeated_cut_has_an_empty_side(self):
-        # The high box already starts at this port, so nothing lies below it.
-        records = self.records()
-        records[8] = '["split","dport",1024]'
-        self.rejects(records, 9, "coverage")
+    def test_second_cut_must_lie_inside_the_box_already_cut(self):
+        # After a cut at 100 the low box is [0, 100) and the high one [100, end).
+        for axis, end in (("src", 2**32), ("dst", 2**32), ("dport", 2**16)):
+            start = [
+                header("diff"), *inputs_of(self.inputs), '["root","TCP"]',
+                f'["split","{axis}",100]',  # 5
+            ]  # fmt: skip
+            for cut in (0, 100, 101):
+                with self.subTest(axis=axis, side="low", cut=cut):
+                    records = start + [f'["split","{axis}",{cut}]']
+                    self.rejects(records, 6, "coverage")
+            # Split the low box down to valid leaves, then cut the high box.
+            low_box = {
+                "src": ['["split","dport",1024]', '["split","dst",2147483648]',
+                        self.quiet, self.open, self.quiet],
+                "dst": [self.quiet],
+                "dport": ['["split","dst",2147483648]', self.quiet, self.open],
+            }[axis]  # fmt: skip
+            for cut in (99, 100, end):
+                with self.subTest(axis=axis, side="high", cut=cut):
+                    records = start + low_box + [f'["split","{axis}",{cut}]']
+                    self.rejects(records, 6 + len(low_box), "coverage")
 
 
 class ClosingOrderTest(VerifyTestCase):
@@ -683,6 +701,8 @@ class LimitTest(VerifyTestCase):
 
     def test_proof_bytes(self):
         self.assert_exhausted(b"\n" * 4_194_305, "proof:4194305:1 limit proof_bytes")
+        # One byte less is allowed, so the proof is read and its first line fails.
+        self.assert_rejected("diff", self.inputs, b"\n" * 4_194_304, 1, "format")
 
     def test_leaves(self):
         # Four boxes are open from the start and each split adds one, so split

@@ -55,7 +55,10 @@ def produce(operation, inputs, axis_order=lambda: (1, 2, 0), find=scan):
     """Return the records of a complete diff or check proof."""
     described = describe(operation, inputs, deadline=float("inf"))
     old, new = (tuple(Decision(*row) for row in entry[3]) for entry in described[:2])
-    ticket = Decision(*described[2][2:4], None, *described[2][4:12]) if operation == "check" else None
+    ticket = None
+    if operation == "check":
+        line, column, *key = described[2][2:12]
+        ticket = Decision(line, column, None, *key)
 
     tree, least, leaves, satisfied = [], {}, 0, None if ticket is None else True
     for index, (name, selector, protocol) in enumerate(ROOTS):
@@ -96,10 +99,10 @@ def produce(operation, inputs, axis_order=lambda: (1, 2, 0), find=scan):
                     category = "MISSING" if inside else "UNEXPECTED"
                 port = box[2][0] if selector in ("tcp", "udp") else None
                 corner = (index, box[0][0], box[1][0], port or 0)
-                witness = (
-                    protocol, box[0][0], box[1][0], port, *references[0], expected, *references[1],
-                )  # fmt: skip
-                least[category] = min(least.get(category, (corner, witness)), (corner, witness))
+                header = (protocol, box[0][0], box[1][0], port)
+                witness = (*header, *references[0], expected, *references[1])
+                if category not in least or corner < least[category][0]:
+                    least[category] = corner, witness
 
     order = ("OPENED", "CLOSED") if operation == "diff" else ("MISSING", "UNEXPECTED")
     present = [category for category in order if category in least]
