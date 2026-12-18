@@ -169,6 +169,8 @@ class DecideTest(VerifyTestCase):
         self.rejects(b"", 1, "coverage")
         self.rejects(encode(self.records()[:-1]), 6, "coverage")
         self.rejects(encode(self.records() + ['["end"]']), 7, "coverage")
+        # Syntax is checked before position, so trailing junk is format.
+        self.rejects(encode(self.records() + ["junk"]), 7, "format")
 
     def test_header_and_input_binding(self):
         acl = self.inputs["acl"]
@@ -520,6 +522,9 @@ class FindingsTest(VerifyTestCase):
         # The last warning left out is noticed at the summary, now record 15.
         absent = records[:14] + records[15:]
         self.assert_rejected("check", inputs, encode(absent), 15, "warning")
+        # A record that can never follow the trees is out of order, not absent.
+        early_end = records[:14] + ['["end"]']
+        self.assert_rejected("check", inputs, encode(early_end), 15, "coverage")
         wrong = records[:14] + [records[14].replace(",0,", ",1,")] + records[15:]
         self.assert_rejected("check", inputs, encode(wrong), 15, "warning")
 

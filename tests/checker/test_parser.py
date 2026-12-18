@@ -432,6 +432,38 @@ class PacketTest(CheckerTestCase):
                 self.assert_packet_refused(packet, location)
 
 
+class ChosenReadingTest(CheckerTestCase):
+    """Cases §4.3 leaves open. Each is refused under any reading."""
+
+    def test_display_suffix_after_a_header_a_ticket_and_icmp(self):
+        self.assert_acl_refused(
+            b"ip access-list extended WEB (inactive)\n", f"SHOW_OUTPUT acl:1:29 {DISPLAY}"
+        )
+        self.assert_ticket_refused(
+            b"permit ip any any (x)\n", f"SHOW_OUTPUT ticket:1:19 {DISPLAY}"
+        )
+        self.assert_body_refused(
+            b"permit icmp any any (5 matches)\n", f"SHOW_OUTPUT acl:2:21 {DISPLAY}"
+        )
+
+    def test_prompt_must_end_the_first_token(self):
+        self.assert_acl_refused(b"R1#show run\n", f"BAD_HEADER acl:1:1 {BAD_HEADER}")
+
+    def test_body_and_operand_positions(self):
+        for body, expected in (
+            # Only "ip access-list" counts as another header inside a body.
+            (b"access-list 101 permit ip any any", "BAD_ACTION acl:2:1 expected permit or deny"),
+            # Any token with a dot is a dotted token.
+            (b"permit x.y any any", "MISSING_PROTOCOL acl:2:8 expected protocol before source"),
+            # The source is incomplete, so this is not yet a source port.
+            (b"permit tcp 10.0.0.1 eq 80 any", "BAD_WILDCARD acl:2:21 invalid source wildcard"),
+            (b"permit tcp any any www", "EXTRA_TOKEN acl:2:20 unexpected token www"),
+            (b"permit tcp any any log eq 80", "EXTRA_TOKEN acl:2:24 unexpected token eq"),
+        ):
+            with self.subTest(body=body):
+                self.assert_body_refused(body + b"\n", expected)
+
+
 class RoleOrderTest(CheckerTestCase):
     def test_first_role_in_order_is_reported(self):
         inputs = {"old": b"", "new": b"\x00", "ticket": b""}
