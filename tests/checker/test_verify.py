@@ -397,6 +397,133 @@ class SplitTest(VerifyTestCase):
         self.rejects(records, 6, "membership")
 
 
+class NestedSplitTest(VerifyTestCase):
+    """New permits TCP to destinations 128.0.0.0 and up, on ports 0 to 1023."""
+
+    inputs = {
+        "old": HEADER + b"deny ip any any\n",
+        "new": HEADER + b"permit tcp any 128.0.0.0 127.255.255.255 range 0 1023\n",
+    }
+    quiet = '["leaf",2,null,"deny",0,null,"deny",null]'
+    open = '["leaf",2,null,"deny",2,null,"permit",null]'
+
+    def records(self, cut=2147483648):
+        return [
+            header("diff"),  # 1
+            *inputs_of(self.inputs),  # 2, 3
+            '["root","TCP"]',  # 4
+            '["split","dport",1024]',  # 5
+            f'["split","dst",{cut}]',  # 6: ports 0 to 1023
+            self.quiet,  # 7: low destinations
+            self.open,  # 8: high destinations
+            self.quiet,  # 9: ports 1024 and up
+            '["root","UDP"]', self.quiet,  # 10, 11
+            '["root","ICMP"]', self.quiet,  # 12, 13
+            '["root","OTHER"]', self.quiet,  # 14, 15
+            '["witness","OPENED",6,0,2147483648,0,'
+            '2,null,"deny","deny",2,null,"permit"]',  # 16
+            '["summary","CHANGED",null,6,0,1]',  # 17
+            '["end"]',  # 18
+        ]  # fmt: skip
+
+    def rejects(self, records, line, reason):
+        self.assert_rejected("diff", self.inputs, encode(records), line, reason)
+
+    def test_destination_split_inside_a_port_split(self):
+        result = verify("diff", self.inputs, encode(self.records()))
+        self.assertEqual((result.verdict, result.leaf_count), ("CHANGED", 6))
+        self.assertEqual(result.witnesses[0][:5], ("OPENED", 6, 0, 2147483648, 0))
+
+    def test_destination_cut_one_off(self):
+        self.rejects(self.records(cut=2147483647), 8, "winner")
+        self.rejects(self.records(cut=2147483649), 7, "winner")
+
+    def test_destination_cut_at_or_past_an_end(self):
+        for cut in (0, 4294967296):
+            self.rejects(self.records(cut=cut), 6, "coverage")
+
+    def test_second_cut_must_lie_inside_the_box_already_cut(self):
+        # After a cut at 100 the low box is [0, 100) and the high one [100, end).
+        for axis, end in (("src", 2**32), ("dst", 2**32), ("dport", 2**16)):
+            start = [
+                header("diff"), *inputs_of(self.inputs), '["root","TCP"]',
+                f'["split","{axis}",100]',  # 5
+            ]  # fmt: skip
+            for cut in (0, 100, 101):
+                with self.subTest(axis=axis, side="low", cut=cut):
+                    records = start + [f'["split","{axis}",{cut}]']
+                    self.rejects(records, 6, "coverage")
+            # Split the low box down to valid leaves, then cut the high box.
+            low_box = {
+                "src": ['["split","dport",1024]', '["split","dst",2147483648]',
+                        self.quiet, self.open, self.quiet],
+                "dst": [self.quiet],
+                "dport": ['["split","dst",2147483648]', self.quiet, self.open],
+            }[axis]  # fmt: skip
+            for cut in (99, 100, end):
+                with self.subTest(axis=axis, side="high", cut=cut):
+                    records = start + low_box + [f'["split","{axis}",{cut}]']
+                    self.rejects(records, 6 + len(low_box), "coverage")
+
+
+class ClosingOrderTest(VerifyTestCase):
+    """Warnings, witnesses, summary, end: what each misplacement reports."""
+
+    # "deny ip any any " is 16 bytes, so log is at column 17.
+    inputs = {
+        "old": HEADER + b"deny ip any any log\n",
+        "new": HEADER + b"permit ip any any\n",
+    }
+    warning = '["warning","old",2,17,"LOGGING_IGNORED","log",null,null]'
+    witness = '["witness","OPENED",6,0,0,0,2,null,"deny","deny",2,null,"permit"]'
+    summary = '["summary","CHANGED",null,4,1,1]'
+    end = '["end"]'
+
+    def proof(self, *closing):
+        leaf = '["leaf",2,null,"deny",2,null,"permit",null]'
+        roots = ("TCP", "UDP", "ICMP", "OTHER")
+        tree = [item for root in roots for item in (f'["root","{root}"]', leaf)]
+        # Header, two inputs and eight tree records: closing starts at line 12.
+        return encode([header("diff"), *inputs_of(self.inputs), *tree, *closing])
+
+    def test_accepted_order(self):
+        proof = self.proof(self.warning, self.witness, self.summary, self.end)
+        self.assertEqual(verify("diff", self.inputs, proof).verdict, "CHANGED")
+
+    def test_misplaced_records(self):
+        warning, witness, summary, end = (
+            self.warning, self.witness, self.summary, self.end,
+        )  # fmt: skip
+        leaf = '["leaf",2,null,"deny",2,null,"permit",null]'
+        for closing, line, reason in (
+            # A later section starts while something is still due.
+            ((witness, warning, summary, end), 12, "warning"),
+            ((summary, warning, witness, end), 12, "warning"),
+            ((warning, summary, witness, end), 13, "witness"),
+            # One too many of a kind.
+            ((warning, warning, witness, summary, end), 13, "warning"),
+            ((warning, witness, witness, summary, end), 14, "witness"),
+            # A record of a section that is already closed, or of no section.
+            ((warning, witness, warning, summary, end), 14, "coverage"),
+            ((warning, witness, summary, warning, end), 15, "coverage"),
+            ((warning, witness, summary, witness, end), 15, "coverage"),
+            ((warning, witness, summary, summary, end), 15, "coverage"),
+            ((leaf, warning, witness, summary, end), 12, "coverage"),
+            ((warning, leaf, witness, summary, end), 13, "coverage"),
+            ((end,), 12, "coverage"),
+            ((warning, end), 13, "coverage"),
+            ((warning, witness, end), 14, "coverage"),
+            # Ending early is coverage even with a record still due.
+            ((), 12, "coverage"),
+            ((warning,), 13, "coverage"),
+            ((warning, witness, summary), 15, "coverage"),
+        ):
+            with self.subTest(closing=closing):
+                self.assert_rejected(
+                    "diff", self.inputs, self.proof(*closing), line, reason
+                )
+
+
 class FarEdgeTest(VerifyTestCase):
     """A leaf may not be judged by its lower corner alone (§4.5)."""
 
@@ -574,6 +701,8 @@ class LimitTest(VerifyTestCase):
 
     def test_proof_bytes(self):
         self.assert_exhausted(b"\n" * 4_194_305, "proof:4194305:1 limit proof_bytes")
+        # One byte less is allowed, so the proof is read and its first line fails.
+        self.assert_rejected("diff", self.inputs, b"\n" * 4_194_304, 1, "format")
 
     def test_leaves(self):
         # Four boxes are open from the start and each split adds one, so split
@@ -585,13 +714,34 @@ class LimitTest(VerifyTestCase):
         self.assert_exhausted(proof, "proof:20001:1 limit leaves")
 
     def test_comparisons(self):
-        # The first leaf tests old's only rule, then new's: one test too many.
+        # Each leaf costs one lookup and one examined rule per list, so four
+        # leaves cost 4 * 4 = 16. Line 11 is the last leaf.
+        roots = ("TCP", "UDP", "ICMP", "OTHER")
+        leaf = '["leaf",2,null,"deny",2,null,"deny",null]'
+        tree = [item for root in roots for item in (f'["root","{root}"]', leaf)]
         proof = encode([
-            header("diff"), *inputs_of(self.inputs), '["root","TCP"]',
-            '["leaf",2,null,"deny",2,null,"deny",null]',
+            header("diff"), *inputs_of(self.inputs), *tree,
+            '["summary","UNCHANGED",null,4,0,0]', '["end"]',
         ])  # fmt: skip
-        with mock.patch.object(budget, "MAX_COMPARISONS", 1):
-            self.assert_exhausted(proof, "proof:5:1 limit comparisons")
+        with mock.patch.object(budget, "MAX_COMPARISONS", 16):
+            self.assertEqual(verify("diff", self.inputs, proof).verdict, "UNCHANGED")
+        with mock.patch.object(budget, "MAX_COMPARISONS", 15):
+            self.assert_exhausted(proof, "proof:11:1 limit comparisons")
+
+    def test_ticket_and_replay_count_as_comparisons(self):
+        # Reading 18 in the notes. Four leaves cost 4 each as above, plus one
+        # ticket test each: 20. The witness replay tests one old rule, one new
+        # rule and the ticket: 23. Line 12 is the last leaf, line 13 the witness.
+        case = TwoWriterHandCheckTest()
+        proof = encode(case.records())
+        with mock.patch.object(budget, "MAX_COMPARISONS", 23):
+            self.assertEqual(verify("check", case.inputs, proof).verdict, "UNEXPECTED")
+        for cap in (22, 20, 19):
+            with mock.patch.object(budget, "MAX_COMPARISONS", cap):
+                found = self.refusal(verify, "check", case.inputs, proof)
+            self.assertEqual(
+                str(found), "INDETERMINATE proof:12:1 limit comparisons exceeded"
+            )
 
     def test_deadline(self):
         self.assert_exhausted(b"", "request:1:1 limit time", deadline=0.0)
