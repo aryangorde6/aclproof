@@ -58,15 +58,19 @@ def raw_lines(data: bytes, budget: Budget) -> Iterator[tuple[int, bytes]]:
 
 def lex_line(role: str, number: int, raw: bytes) -> Line:
     """Check one line's length, then its encoding, then split it (§4.3)."""
+    if not raw:
+        # A megabyte of newlines is legal input, so keep blank lines cheap.
+        return Line(number, "", ())
     if len(raw) > MAX_LINE_BYTES:
         raise failure(
-            "LINE_TOO_LONG", role, number, MAX_LINE_BYTES + 1, "line byte limit exceeded"
-        )
+            "LINE_TOO_LONG", role, number, MAX_LINE_BYTES + 1,
+            "line byte limit exceeded",
+        )  # fmt: skip
     forbidden = _FORBIDDEN_BYTE.search(raw)
     if forbidden:
-        value = raw[forbidden.start()]
+        offset = forbidden.start()
         raise failure(
-            "BAD_BYTE", role, number, forbidden.start() + 1, f"invalid byte 0x{value:02X}"
+            "BAD_BYTE", role, number, offset + 1, f"invalid byte 0x{raw[offset]:02X}"
         )
     text = raw.decode("ascii")
     tokens = tuple(

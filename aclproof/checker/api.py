@@ -5,8 +5,9 @@ from functools import wraps
 from typing import TypeVar
 
 from .budget import Budget
-from .diagnostics import Diagnostic, internal_error
+from .diagnostics import Diagnostic, internal_error, usage_error
 from .sources import Acl, Packet, Ticket, parse_sources
+from .verifier import Verified, verify_proof
 
 _Result = TypeVar("_Result")
 
@@ -40,6 +41,22 @@ def describe(
         described.append(_describe_packet(sources.packet))
     budget.check_time()
     return tuple(described)
+
+
+@_guarded
+def verify(
+    operation: str,
+    inputs: dict[str, bytes],
+    proof: bytes,
+    *,
+    deadline: float | None = None,
+) -> Verified:
+    """Parse the inputs, then accept the proof only if every claim holds (§4.5)."""
+    budget = Budget(deadline)
+    sources = parse_sources(operation, inputs, budget)
+    if not isinstance(proof, bytes):
+        raise usage_error()
+    return verify_proof(operation, inputs, sources, proof, budget)
 
 
 def _describe_acl(acl: Acl) -> tuple:
