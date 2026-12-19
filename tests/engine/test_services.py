@@ -6,7 +6,7 @@ from ipaddress import IPv4Address
 
 from aclproof.engine import run
 
-from .test_compare import findings
+from .test_compare import compare, findings
 from .test_decide import HEADER
 
 
@@ -92,3 +92,53 @@ class Services(unittest.TestCase):
         rest = [f"deny tcp any host 10.0.0.{i}\n".encode() for i in range(1, 101)]
         # 101 boundaries separate the consecutive hosts, then two per grant.
         self.check_revocation(grants, rest, 4 + 101 + 2 * 100)
+
+
+class ServiceCuts(unittest.TestCase):
+    def test_port_bands_against_servers(self):
+        # Ten nonadjacent servers give 21 destination intervals. Keep the
+        # grid small and bound it directly instead of waiting for 20,001.
+        servers = [f"permit tcp any host 0.0.0.{i}".encode() for i in range(1, 20, 2)]
+        shadowed = b"".join(f"permit tcp any any eq {1000*i}\n".encode()
+                            for i in range(2, 33))
+        for old, suffix, opened, closed, bound in (
+            # The first range wins over all 31 inner points. Only three
+            # TCP bands need the server grid, plus three untouched roots.
+            (b"permit tcp any any range 1000 50000\n" + shadowed,
+             b"", 0, 1000, 3 * 21 + 3),
+            # Separate the two active TCP points before the source split.
+            # Only port 50 needs the 20 server boundaries. Three ports
+            # and one source cost at most two boundaries each.
+            (b"permit tcp any any eq 1\npermit tcp host 10.0.0.1 any eq 60000",
+             b" eq 50", 50, 1, 4 + 20 + 2 * 4),
+            # UDP 500 cannot split the TCP grid. Five TCP bands, three
+            # UDP bands and the two remaining roots suffice.
+            (b"permit tcp any any eq 100\npermit tcp any any eq 1000\n"
+             b"permit udp any any eq 500", b"", 0, 100, 5 * 21 + 3 + 2),
+        ):
+            with self.subTest(first_closed_port=closed):
+                rows = compare(old, b"\n".join(server + suffix for server in servers))
+                # §4.5 orders by source, destination, port within TCP.
+                # Server 1 gains access, while destination 0 loses line 2.
+                self.assertEqual(findings(rows), [
+                    ["OPENED", 6, 0, 1, opened, 0, None, "deny", "deny", 2, None, "permit"],
+                    ["CLOSED", 6, 0, 0, closed, 2, None, "permit", "permit", 0, None, "deny"],
+                ])
+                leaves = sum(row[0] == "leaf" for row in rows)
+                self.assertEqual(rows[-2], ["summary", "CHANGED", None, leaves, 0, 2])
+                self.assertLessEqual(leaves, bound)
+
+    def test_tied_host_and_service_edges(self):
+        # Host and port costs tie, but the host defaults precede the
+        # general service grants. Both snapshots have identical priorities.
+        hosts = range(1, 4)
+        rules = ([f"permit tcp host 0.0.0.{i} any eq {i}" for i in hosts]
+                 + [f"deny tcp host 0.0.0.{i} any" for i in hosts]
+                 + [f"permit tcp any any eq {i}" for i in hosts])
+        body = "\n".join(rules).encode()
+        rows = compare(body, body)
+        leaves = sum(row[0] == "leaf" for row in rows)
+        self.assertEqual(rows[-2], ["summary", "UNCHANGED", None, leaves, 0, 0])
+        # Four source cuts isolate hosts 1..3, each requiring two port
+        # cuts. Both outside intervals need all four port boundaries.
+        self.assertLessEqual(leaves, 4 + 4 + 3 * 2 + 2 * 4)
