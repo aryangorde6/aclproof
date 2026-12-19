@@ -1,7 +1,6 @@
 """Exact first intersection of a half-open box with an ordered policy (§4.5)."""
 
 from bisect import bisect_left, bisect_right
-from collections import Counter
 from typing import NamedTuple
 
 from .budget import Budget
@@ -57,12 +56,12 @@ class Axis:
     def __init__(self, intervals: list[Interval], deadline: float):
         self.starts = Prefix([lo for lo, _ in intervals], deadline)
         self.ends = Prefix([hi for _, hi in intervals], deadline)
-        self.frequency = Counter()
+        self.boundaries: dict[int, int] = {}
         self.unique_points = len(self.starts.keys) == len(intervals)
-        for low, high in intervals:
+        for i, (low, high) in enumerate(intervals):
             check_time(deadline)
-            self.frequency[low] += 1
-            self.frequency[high] += 1
+            for edge in (low, high):
+                self.boundaries[edge] = self.boundaries.get(edge, 0) | (1 << i)
             if low + 1 != high:
                 self.unique_points = False
 
@@ -85,6 +84,18 @@ class Axis:
         started = self.starts.masks[bisect_left(self.starts.keys, high)]
         ended = self.ends.masks[bisect_right(self.ends.keys, low)]
         return started & ~ended
+
+    def cut_cost(self, edge: int, active: int, budget: Budget) -> tuple[int, int]:
+        # Active rules already intersect the parent. A rule [a,b) reaches
+        # the low child iff a < edge and the high child iff b > edge (§4.5).
+        budget.examine()
+        low = active & self.starts.masks[bisect_left(self.starts.keys, edge)]
+        high = active & ~self.ends.masks[bisect_right(self.ends.keys, edge)]
+        both = (low & high).bit_count()
+        shared = (active & self.boundaries[edge]).bit_count()
+        # Prefer a smaller worst child. Charge extra for duplicating a rule
+        # and credit each boundary settled by this cut. Ties favor less copying.
+        return max(low.bit_count(), high.bit_count()) + both - shared, both
 
 
 class Index:
@@ -115,17 +126,17 @@ class Index:
 
         budget.examine()
         i = (mask & -mask).bit_length() - 1
-        # Every earlier rule is disjoint. If the first intersection is
-        # partial, prefer an interior boundary shared by many rules.
+        # Only split a partial first intersection (§4.5). Equal costs keep
+        # the first edge in axis order, then low before high.
         best = None
-        score = 0
+        best_cost = None
         for k, ((low, high), interval) in enumerate(zip(box, self.boxes[i])):
             for edge in interval:
                 if low < edge < high:
-                    weight = self.axes[k].frequency[edge]
-                    if weight > score:
+                    cost = self.axes[k].cut_cost(edge, mask, budget)
+                    if best_cost is None or cost < best_cost:
                         best = Split(k, edge)
-                        score = weight
+                        best_cost = cost
         if best is not None:
             k = best.axis
             middle = self.axes[k].balanced_cut(box[k], mask.bit_count(), budget)

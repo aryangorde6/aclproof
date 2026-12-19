@@ -1,8 +1,9 @@
 """Source positions and diagnostic priority from §§4.1–4.3 and the §4.6 rulings."""
 
+import sys
 import unittest
 
-from aclproof.engine import Diagnostic, describe
+from aclproof.engine import Diagnostic, describe, run
 
 
 HEADER = b"ip access-list extended WEB\n"
@@ -71,13 +72,15 @@ class Descriptions(unittest.TestCase):
 
 class Refusals(unittest.TestCase):
     def rejected(self, operation, data, expected, status=2):
-        with self.assertRaises(Diagnostic) as caught:
-            describe(operation, data)
-        error = caught.exception
-        self.assertEqual(str(error), expected)
-        self.assertEqual(error.exit_status, status)
-        self.assertEqual(f"{error.code} {error.role}:{error.line}:{error.column} {error.detail}",
-                         expected)
+        for call in (describe, run):
+            with self.subTest(call=call.__name__):
+                with self.assertRaises(Diagnostic) as caught:
+                    call(operation, data)
+                error = caught.exception
+                self.assertEqual(str(error), expected)
+                self.assertEqual(error.exit_status, status)
+                self.assertEqual(f"{error.code} {error.role}:{error.line}:{error.column} "
+                                 f"{error.detail}", expected)
 
     def bad(self, role, marked, code, detail):
         # The marker identifies the exact offending byte, independent of
@@ -96,8 +99,10 @@ class Refusals(unittest.TestCase):
     def test_invocation(self):
         for op, data in [("read", {}), ("diff", {"new": ACL, "old": ACL}),
                          ("decide", {"acl": b""}), ("check", {}),
+                         ([], {"acl": ACL, "packet": PACKET}), ("decide", None),
+                         ("decide", {"acl": bytearray(ACL), "packet": PACKET}),
                          ("diff", {"old": ACL, "new": ACL, "packet": PACKET})]:
-            with self.subTest(op=op):
+            with self.subTest(op=op, data=data):
                 self.rejected(op, data, "USAGE request:1:1 invalid operation or input roles")
 
     def test_role_order(self):
@@ -123,6 +128,9 @@ class Refusals(unittest.TestCase):
                 self.bad("acl", HEADER + b"bad\t|" + bytes([byte]) + b"X",
                          "BAD_BYTE", f"invalid byte 0x{byte:02X}")
         self.bad("packet", PACKET + b"|\r", "BAD_BYTE", "invalid byte 0x0D")
+        # The initial LF is a complete empty line. The CR at EOF belongs
+        # to line 2, where encoding takes precedence over header syntax.
+        self.bad("acl", b"\nA|\r", "BAD_BYTE", "invalid byte 0x0D")
         self.bad("old", b"|bad\n\x00", "BAD_HEADER", BAD_HEADER)
 
     def test_empty(self):
@@ -141,7 +149,7 @@ class Refusals(unittest.TestCase):
         self.bad("acl", HEADER + b"permit ip any any log |(4 matches)", "SHOW_OUTPUT", SHOW)
 
     def test_headers(self):
-        for line in (b"|R1#show run", b"|Current configuration : 75 bytes", b"ip |access",
+        for line in (b"|standard", b"|R1#show run", b"|Current configuration : 75 bytes", b"ip |access",
                      b"ip access-list extended \t|", b"ip access-list extended |a-b",
                      b"ip access-list extended |9a", b"ip access-list extended |" + b"a" * 31):
             with self.subTest(line=line):
@@ -161,11 +169,20 @@ class Refusals(unittest.TestCase):
         for token in (b"0", b"-1", b"+1", b"01", b"2147483648", b"3x", b"9" * 4000):
             self.bad("acl", HEADER + b"\t|" + token + b" remark hi",
                      "BAD_SEQUENCE", "expected sequence 1 to 2147483647")
-        for line in (b"|ipv6 foo", b"|access-list 100", b"9 \t|", b"|Permit ip any any"):
+        for line in (b"|~", b"|ipv6 foo", b"|access-list 100", b"9 \t|", b"|Permit ip any any"):
             self.bad("acl", HEADER + line, "BAD_ACTION", "expected permit or deny")
         self.bad("acl", ACL + b" |9 permit nonsense", "MIXED_SEQUENCE", "mixed sequence numbering")
         self.bad("acl", HEADER + b"1 deny ip any any\n\t|permit", "MIXED_SEQUENCE",
                  "mixed sequence numbering")
+
+    def test_sequence_beyond_interpreter_digit_limit(self):
+        # §4.2 limits even remark sequences to 2^31-1. Older Python 3.10
+        # releases have no configurable conversion limit.
+        if hasattr(sys, "set_int_max_str_digits"):
+            self.addCleanup(sys.set_int_max_str_digits, sys.get_int_max_str_digits())
+            sys.set_int_max_str_digits(640)
+        self.bad("acl", HEADER + b"|" + b"9" * 641 + b" remark x",
+                 "BAD_SEQUENCE", "expected sequence 1 to 2147483647")
 
     def test_duplicates(self):
         self.bad("acl", HEADER + b"3 remark text\n\t3 deny ip any any\n  |3 deny ip any any",
@@ -202,6 +219,12 @@ class Refusals(unittest.TestCase):
                      f"source port operator {op} unsupported")
 
     def test_ports(self):
+        # Only the first character determines whether a bad operand is an
+        # alias, and §4.2 excludes www from either end of a range.
+        self.bad("acl", HEADER + b"permit tcp any any eq |a1",
+                 "UNSUPPORTED_PORT", "unsupported port token a1")
+        self.bad("acl", HEADER + b"permit tcp any any range 0 |www",
+                 "UNSUPPORTED_PORT", "unsupported port token www")
         for clause in (b"tcp any any |lt 9", b"ip any any |eq 7", b"icmp any any |range 1 2",
                        b"udp any any eq |www", b"tcp any any range |www 90",
                        b"udp any any eq |ftp-data"):
@@ -214,6 +237,23 @@ class Refusals(unittest.TestCase):
         for high in (b"0", b"22"):
             self.bad("ticket", b"permit udp any any range 22 |" + high, "BAD_RANGE",
                      "expected increasing port bounds")
+
+    def test_separated_sign_requires_a_flag(self):
+        self.bad("acl", HEADER + b"permit tcp any any eq |+",
+                 "BAD_PORT", "expected port 0 to 65535")
+        self.bad("acl", HEADER + b"permit |+ x.y",
+                 "UNSUPPORTED_PROTOCOL", "unsupported protocol +")
+
+    def test_token_details_stop_at_32_bytes(self):
+        # §4.3 includes the first 32 bytes only, with no ellipsis.
+        for prefix, code, detail in (
+            (b"permit tcp any any eq ", "UNSUPPORTED_PORT", "unsupported port token "),
+            (b"permit icmp any any ", "ICMP_QUALIFIER", "unsupported ICMP qualifier "),
+            (b"deny ip any any ", "EXTRA_TOKEN", "unexpected token "),
+        ):
+            with self.subTest(code=code):
+                self.bad("acl", HEADER + prefix + b"|" + b"a" * 32 + b"b" * 8,
+                         code, detail + "a" * 32)
 
     def test_keyword_priority(self):
         words = ("established fragments time-range object-group dscp precedence tos "
@@ -239,6 +279,9 @@ class Refusals(unittest.TestCase):
             self.bad("ticket", line, "INVALID_TICKET", TICKET)
 
     def test_packets(self):
+        # A duplicate is still a second nonblank line (§4.3).
+        self.bad("packet", b"47 0.0.0.0 0.0.0.0\n|47 0.0.0.0 0.0.0.0",
+                 "INVALID_PACKET", BAD_PACKET)
         for line in (b"|", b"\r\n|", b"|ip", b"|256", b"|06", b"|gre", b"1 |any",
                      b"tcp 0.0.0.0 |01.0.0.1", b"17 0.0.0.0 0.0.0.0 \t|",
                      b"6 0.0.0.0 0.0.0.0 |www", b"tcp 0.0.0.0 0.0.0.0 |65536",
