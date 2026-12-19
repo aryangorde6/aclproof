@@ -7,7 +7,6 @@ two disagree about anything, the answer is withheld and the exit status is 3.
 
 import os
 import sys
-import tempfile
 import time
 from dataclasses import dataclass
 
@@ -28,7 +27,7 @@ BYTE_LIMITS = {
     "proof": 4_194_304,
 }
 
-RUN_SECONDS = 5.0
+RUN_SECONDS = 5.0  # of work, counted from when the inputs have arrived
 
 USAGE = """\
 aclproof: does this firewall change do only what the ticket says?
@@ -262,15 +261,17 @@ def _proof_not_saved() -> Failure:
 
 def save_proof(path: str, proof: bytes) -> None:
     """Write the whole proof or nothing, so a failed run never leaves half a file."""
-    folder = os.path.dirname(os.path.abspath(path))
-    temporary = None
+    if os.path.exists(path) and not os.path.isfile(path):
+        raise Stop(_proof_not_saved())  # a pipe or a device must not become a file
+    temporary = f"{path}.{os.getpid()}.part"
+    created = False
     try:
-        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
-            temporary = stream.name
+        with open(temporary, "xb") as stream:  # x: never write into someone else's file
+            created = True
             stream.write(proof)
         os.replace(temporary, path)
     except OSError:
-        if temporary is not None and os.path.exists(temporary):
+        if created and os.path.exists(temporary):
             os.unlink(temporary)
         raise Stop(_proof_not_saved()) from None
 
@@ -285,9 +286,9 @@ def read_inputs(request: Request) -> dict:
 
 def check_saved(request: Request, checker):
     """Verify a saved proof. The engine is not involved, or even loaded."""
-    deadline = time.monotonic() + RUN_SECONDS
     inputs = read_inputs(request)
     proof = read_bounded("proof", request.proof_in)
+    deadline = time.monotonic() + RUN_SECONDS
     try:
         return checker.verify(request.operation, inputs, proof, deadline=deadline)
     except checker.Diagnostic as refusal:
@@ -296,9 +297,9 @@ def check_saved(request: Request, checker):
 
 def answer(request: Request, engine, checker):
     """Find an answer, have it verified, and return the verified result."""
-    deadline = time.monotonic() + RUN_SECONDS
     refuse_to_overwrite_an_input(request)
     inputs = read_inputs(request)
+    deadline = time.monotonic() + RUN_SECONDS
     try:
         require_same_reading(engine, checker, request.operation, inputs, deadline)
         proof = engine.run(request.operation, inputs, deadline=deadline)
@@ -318,8 +319,7 @@ def main(argv=None, engine=None, checker=None) -> int:
     """Run the command line. Tests pass stand-ins to reach disagreements on purpose."""
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] in (["-h"], ["--help"]):
-        _write(sys.stdout, USAGE)
-        return 0
+        return _deliver(USAGE, 0)
     try:
         request = parse_request(argv)
         if checker is None:
@@ -341,8 +341,15 @@ def main(argv=None, engine=None, checker=None) -> int:
         return 3
     warnings = "".join(f"{c} {r}:{n}:{col} {d}\n" for c, r, n, col, d in result.warnings)
     _write(sys.stderr, warnings)
-    _write(sys.stdout, "\n".join(output) + "\n")
-    return result.exit_status
+    return _deliver("\n".join(output) + "\n", result.exit_status)
+
+
+def _deliver(answer: str, status: int) -> int:
+    """Print an answer. Its exit status counts only if the answer got out."""
+    if _write(sys.stdout, answer):
+        return status
+    _write(sys.stderr, "IO_ERROR request:1:1 cannot write answer\n")
+    return 2
 
 
 def _hint(failure: Failure) -> str:
@@ -355,8 +362,25 @@ def _hint(failure: Failure) -> str:
     return ""
 
 
-def _write(stream, text: str) -> None:
-    """Write LF line endings on every platform."""
-    stream.flush()
-    stream.buffer.write(text.encode("ascii", "backslashreplace"))
-    stream.buffer.flush()
+def _write(stream, text: str) -> bool:
+    """Write with LF line endings on every platform. Returns whether it worked."""
+    if stream is None:  # Python's value for an output that was already closed
+        return False
+    try:
+        stream.flush()
+        stream.buffer.write(text.encode("ascii", "backslashreplace"))
+        stream.buffer.flush()
+    except OSError:
+        _abandon(stream)
+        return False
+    return True
+
+
+def _abandon(stream) -> None:
+    """Python flushes its outputs again on exit. Let that go nowhere, not fail loudly."""
+    try:
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, stream.fileno())
+        os.close(nowhere)
+    except OSError:
+        pass

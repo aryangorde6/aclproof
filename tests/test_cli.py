@@ -11,9 +11,11 @@ import contextlib
 import hashlib
 import io
 import os
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -53,7 +55,7 @@ class Half:
 
     def describe(self, operation, inputs, *, deadline=None):
         self.calls.append("describe")
-        self.inputs = inputs
+        self.inputs, self.deadline = inputs, deadline
         if self.refusal is not None:
             raise self.Diagnostic(*self.refusal)
         return self.view
@@ -143,6 +145,20 @@ class Requests(CommandLine):
         self.decide()
         self.assertEqual(len(self.engine.inputs["packet"]), 4097)
         self.assertEqual(self.engine.inputs["acl"], b"acl bytes\n")
+
+
+    def test_waiting_for_a_slow_input_does_not_use_up_the_time_limit(self):
+        # A list can arrive through a pipe from a router that takes a while.
+        finished = []
+
+        def slow(role, path):
+            time.sleep(0.05)
+            finished.append(time.monotonic())
+            return b"late\n"
+
+        with mock.patch.object(cli, "read_bounded", slow):
+            self.decide()
+        self.assertGreaterEqual(self.engine.deadline, finished[-1] + cli.RUN_SECONDS)
 
 
 class Disagreement(CommandLine):
@@ -291,6 +307,22 @@ class VerifiedAnswers(CommandLine):
         with open(self.acl, "rb") as stream:
             self.assertEqual(stream.read(), b"acl bytes\n")
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_the_proof_replaces_only_ordinary_files(self):
+        pipe = os.path.join(self.folder, "pipe")
+        os.mkfifo(pipe)
+        outcome = self.run_main("decide", self.acl, self.packet, "--proof", pipe)
+        self.assertNoAnswer(outcome, 2, b"IO_ERROR proof:1:1 cannot write proof\n")
+        self.assertTrue(stat.S_ISFIFO(os.stat(pipe).st_mode))
+
+    @unittest.skipUnless(os.name == "posix", "needs POSIX permissions")
+    def test_the_proof_gets_the_usual_permissions(self):
+        usual = self.write("usual", b"")
+        saved = os.path.join(self.folder, "web.proof")
+        self.run_main("decide", self.acl, self.packet, "--proof", saved)
+        self.assertEqual(os.stat(saved).st_mode, os.stat(usual).st_mode)
+        self.assertEqual(sorted(os.listdir(self.folder)), ["one.packet", "usual", "web.acl", "web.proof"])
+
     def test_verify_uses_the_checker_and_never_the_engine(self):
         saved = self.write("web.proof", b"saved\n")
         status, out, _ = self.run_main("verify", "decide", self.acl, self.packet, saved)
@@ -360,6 +392,65 @@ class SavedProof(CommandLine):
         # would say nothing about 253 of the 256 protocols.
         outcome = self.verify(self.records[:10] + self.records[12:])
         self.assertNoAnswer(outcome, 3, b"CHECK_FAILED proof:11:1 verification failed coverage\n")
+
+
+class BrokenOutput(unittest.TestCase):
+    """An answer that cannot be delivered must not look like one, and never like a crash.
+
+    Exit status 1 means "the change is wrong", which is also what Python uses for
+    an uncaught error, so a crash here would be read as a verdict.
+    """
+
+    EXACT = ("check", "examples/old.acl", "examples/fixed.acl", "examples/ticket.txt")
+    REFUSED = ("decide", "examples/broken/empty.acl", "examples/packet.txt")
+    LOST = b"IO_ERROR request:1:1 cannot write answer\n"
+
+    def run_program(self, *arguments, **streams):
+        command = [sys.executable, "-m", "aclproof", *arguments]
+        return subprocess.run(command, cwd=REPO_ROOT, timeout=30, **streams)
+
+    def test_the_reader_has_gone(self):
+        for arguments in (self.EXACT, ("--help",)):
+            with self.subTest(arguments=arguments[0]):
+                read_end, write_end = os.pipe()
+                os.close(read_end)
+                try:
+                    result = self.run_program(
+                        *arguments, stdout=write_end, stderr=subprocess.PIPE
+                    )
+                finally:
+                    os.close(write_end)
+                self.assertEqual((result.returncode, result.stderr), (2, self.LOST))
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "needs a full disk")
+    def test_the_disk_is_full(self):
+        with open("/dev/full", "wb") as full:
+            result = self.run_program(*self.EXACT, stdout=full, stderr=subprocess.PIPE)
+        self.assertEqual((result.returncode, result.stderr), (2, self.LOST))
+
+    @unittest.skipUnless(os.name == "posix", "needs a POSIX shell")
+    def test_an_output_is_closed(self):
+        for arguments, closed, status, out, err in (
+            (self.EXACT, ">&-", 2, b"", self.LOST),
+            (self.REFUSED, "2>&-", 2, b"", b""),
+            (self.EXACT, ">&- 2>&-", 2, b"", b""),
+        ):
+            with self.subTest(arguments=arguments[0], closed=closed):
+                script = f'exec "$0" -m aclproof "$@" {closed}'
+                result = subprocess.run(
+                    ["sh", "-c", script, sys.executable, *arguments],
+                    cwd=REPO_ROOT, capture_output=True, timeout=30,
+                )
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (status, out, err))
+
+    @unittest.skipUnless(os.name == "posix", "needs a POSIX shell")
+    def test_an_answer_survives_a_closed_error_stream(self):
+        # The warning has nowhere to go, but the answer does.
+        script = 'exec "$0" -m aclproof decide examples/broken/host-bits.acl examples/packet.txt 2>&-'
+        result = subprocess.run(
+            ["sh", "-c", script, sys.executable], cwd=REPO_ROOT, capture_output=True, timeout=30
+        )
+        self.assertEqual((result.returncode, result.stdout[:7]), (0, b"PERMIT:"))
 
 
 class OldPython(unittest.TestCase):
