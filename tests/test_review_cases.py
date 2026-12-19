@@ -145,6 +145,24 @@ class SameCountWrongPackets(Files):
         self.assertTrue(result.stderr.startswith(b"CHECK_FAILED proof:"))
 
 
+class RulesThatAllCross(Files):
+    """A third of the lines name only a source, a third a destination, a third a port."""
+
+    def test_63_lines_can_need_too_many_regions(self):
+        # 21 separate hosts or ports cut an axis into 43 parts. The two lists differ in
+        # one port, so almost every combination of those parts has to be a region of its own.
+        lines = []
+        for i in range(1, 42, 2):
+            lines += [f"permit tcp host 10.0.0.{i} any", f"permit tcp any host 10.0.1.{i}",
+                      f"permit tcp any any eq {1000 + i}"]
+        changed = [*lines[:-1], "permit tcp any any eq 9"]
+        old, new = (self.file(name, self.HEADER + "\n".join(body).encode())
+                    for name, body in (("old", lines), ("new", changed)))
+        result = run_cli("diff", old, new)
+        self.assertEqual((len(lines), result.returncode, result.stdout), (63, 3, b""))
+        self.assertEqual(result.stderr, b"INDETERMINATE request:1:1 limit leaves exceeded\n")
+
+
 class FourKindsOfJudgeInput(Files):
     """Empty, malformed, huge and ambiguous files, each refused at the exact byte."""
 

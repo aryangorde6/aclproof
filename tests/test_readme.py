@@ -60,6 +60,17 @@ class Readme(unittest.TestCase):
                     # A terminal shows warnings first, because they are written first.
                     self.assertEqual(result.stderr + result.stdout, shown)
 
+    def test_the_forged_proof_is_the_real_one_with_another_ending(self):
+        files = "examples/old.acl examples/new.acl examples/ticket.txt"
+        self.run_command(f"python3 -m aclproof check {files} --proof my.proof")
+        proofs = []
+        for name in ("my.proof", "examples/forged.proof"):
+            with open(os.path.join(self.copy, name), encoding="ascii") as stream:
+                proofs.append(stream.read())
+        body, _, ending = proofs[0].partition('["witness"')
+        self.assertIn('["summary","MISSING+UNEXPECTED",', ending)
+        self.assertEqual(proofs[1], body + '["summary","EXACT",false,14,0,0]\n["end"]\n')
+
     def test_every_broken_file_gets_the_answer_in_the_table(self):
         rows = table(self.readme, "Try to break it")
         self.assertGreaterEqual(len(rows), 9)

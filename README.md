@@ -80,7 +80,7 @@ One command runs all of them, from the repository root:
 python3 -m unittest
 ```
 
-There are 308 tests, and they take about half a minute.
+There are 324 tests, and they take about half a minute.
 
 ## Try to break it
 
@@ -156,6 +156,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 | If the two read a file differently, there is no answer | `tests.test_cli.Disagreement` |
 | With any of 11 bugs planted in the engine, the program gives no answer instead of a wrong one. A bug planted in the checker is caught by a forged proof | `tests.test_planted_bugs.PlantedBugs` |
 | `verify` works without the engine | `tests.test_cli.SavedProof` |
+| Lists with a different port on each of 100 lines, or 50 ports shared by 100 servers, get an answer | `tests.engine.test_services` |
 | Protocols other than TCP, UDP and ICMP are covered | `tests.engine.test_compare.Comparisons.test_only_other`, `tests.test_cli.SavedProof.test_leaving_out_the_other_protocols_is_rejected` |
 | The first and last address and port of a range are handled | `tests.checker.test_verify.FarEdgeTest`, `tests.engine.test_decide.Decide.test_packet_classes` |
 | Empty, malformed, huge and ambiguous files are refused at the exact byte | `tests.test_review_cases.FourKindsOfJudgeInput`, `tests.hostile.test_inputs.Inputs` |
@@ -182,7 +183,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 
 **What it refuses:** standard, numbered and IPv6 lists, source ports, port names other than `www`, ICMP types, `established`, fragments, time ranges, object groups and a whole device configuration. To print a single list on a router, use `show running-config | section ^ip access-list extended WEB$` with your list's name.
 
-**Size:** up to 1 MiB and 4,096 lines per list, and 5 seconds of work per run, not counting the wait for an input to arrive. On my laptop (Intel i5-10210U, Python 3.14), `tools/benchmark.py` gets answers for 2,000-line lists in about 0.9 s and 4,000-line lists in about 1.8 s. Its lists are easy ones. The number of regions depends on how the rules overlap more than on how many there are. Even a 24-line list can need more than 20,000 if every line has its own port and the networks lie inside each other. The result is then `INDETERMINATE` with exit 3.
+**Size:** up to 1 MiB and 4,096 lines per list, and 5 seconds of work per run, not counting the wait for an input to arrive. On my laptop (Intel i5-10210U, Python 3.14), `tools/benchmark.py` gets answers for 2,000-line lists in about 0.9 s and 4,000-line lists in about 1.8 s. Its lists are easy ones. The number of regions depends on how the rules cross more than on how many there are. The hard case is a list where some lines name only a source, some only a destination and some only a port, because every combination can matter. With a third of each, 63 lines can need more than the limit of 20,000. The result is then `INDETERMINATE` with exit 3.
 
 **What the tests cannot prove:**
 
