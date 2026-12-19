@@ -18,3 +18,9 @@ class Budget:
         if self.tests >= MAX_TESTS:
             expire("comparisons")
         self.tests += 1
+
+    def grow(self, count: int) -> None:
+        check_time(self.deadline)
+        if self.leaves + count > MAX_LEAVES:
+            expire("leaves")
+        self.leaves += count

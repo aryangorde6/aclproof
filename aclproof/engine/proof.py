@@ -5,6 +5,7 @@ import json
 
 from . import budget as limits
 from .budget import Budget
+from .comparison import compare
 from .diagnostics import check_time, deadline_for, expire
 from .parser import Request, parse
 from .point import decide
@@ -20,6 +21,8 @@ class Proof:
         check_time(self.budget.deadline)
         if len(self._data) + len(record) > limits.MAX_BYTES:
             expire("proof_bytes")
+        if fields[0] == "split":
+            self.budget.grow(1)
         self._data.extend(record)
 
     def finish(self, request: Request, verdict: str, already: bool | None,
@@ -49,7 +52,7 @@ def run(operation: str, inputs: dict[str, bytes], *, deadline: float | None = No
         proof.emit("input", role, len(raw), hashlib.sha256(raw).hexdigest())
 
     if request.point is None:
-        raise NotImplementedError("comparison proof")
+        return proof.finish(request, *compare(request, budget, proof.emit))
     winner = decide(request.first.rules, request.point, budget)
     proof.emit("point", *request.point, *winner)
     return proof.finish(request, winner[2].upper(), None, ())
