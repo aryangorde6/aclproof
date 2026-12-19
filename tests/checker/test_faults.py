@@ -76,6 +76,28 @@ class DeadlineTest(CheckerTestCase):
         reads = self.assert_every_clock_read_can_stop(verify, "diff", CHANGE, PROOF)
         self.assertEqual(reads, 1 + 4 + 1 + 14 + 1)
 
+    def test_time_spent_preparing_the_answer_counts(self):
+        # Thousands of warnings take a while to format. Here the first one is
+        # enough to use up the time, long after the last record was read.
+        inputs = {"old": HEADER + b"deny ip any any log\n", "new": ACL}
+        proof = "".join(record + "\n" for record in produce("diff", inputs)).encode()
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0.0
+        formatted = []
+
+        def slow(warning):
+            clock.monotonic.return_value = 9.0
+            formatted.append(warning)
+            return warning
+
+        with (
+            mock.patch.object(budget, "time", clock),
+            mock.patch.object(verifier, "_printable", slow),
+        ):
+            found = self.refusal(verify, "diff", inputs, proof, deadline=5.0)
+        self.assertEqual(str(found), "INDETERMINATE request:1:1 limit time exceeded")
+        self.assertEqual(len(formatted), 1)
+
     def test_clock_is_read_during_long_scans(self):
         spent = budget.Budget(deadline=0.0)
         for _ in range(4095):

@@ -503,11 +503,12 @@ class ClosingOrderTest(VerifyTestCase):
             # One too many of a kind.
             ((warning, warning, witness, summary, end), 13, "warning"),
             ((warning, witness, witness, summary, end), 14, "witness"),
+            ((warning, witness, summary, summary, end), 15, "summary"),
+            ((warning, witness, summary, summary), 15, "summary"),
             # A record of a section that is already closed, or of no section.
             ((warning, witness, warning, summary, end), 14, "coverage"),
             ((warning, witness, summary, warning, end), 15, "coverage"),
             ((warning, witness, summary, witness, end), 15, "coverage"),
-            ((warning, witness, summary, summary, end), 15, "coverage"),
             ((leaf, warning, witness, summary, end), 12, "coverage"),
             ((warning, leaf, witness, summary, end), 13, "coverage"),
             ((end,), 12, "coverage"),
@@ -517,6 +518,8 @@ class ClosingOrderTest(VerifyTestCase):
             ((), 12, "coverage"),
             ((warning,), 13, "coverage"),
             ((warning, witness, summary), 15, "coverage"),
+            # After end, every extra record is coverage, a summary too.
+            ((warning, witness, summary, end, summary), 16, "coverage"),
         ):
             with self.subTest(closing=closing):
                 self.assert_rejected(

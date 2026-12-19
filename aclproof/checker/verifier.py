@@ -83,8 +83,7 @@ def verify_proof(
         verdict, already_satisfied, budget.leaves, len(warnings), len(witnesses),
     )  # fmt: skip
     _check_findings(reader, warnings, witnesses, summary)
-    budget.check_time()
-    return Verified(
+    answer = Verified(
         operation=operation,
         verdict=verdict,
         exit_status=exit_status,
@@ -94,6 +93,9 @@ def verify_proof(
         warnings=tuple(_printable(warning) for warning in warnings),
         leaf_count=budget.leaves,
     )
+    # Last, because formatting thousands of warnings takes time as well.
+    budget.check_time()
+    return answer
 
 
 def _require(record: Record, expected: tuple, reason: str) -> None:
@@ -283,7 +285,10 @@ def _check_findings(
 
     _require_kind(record, "summary")
     _require(record, summary, "summary")
-    reader.expect("end")
+    record = reader.read()
+    if record.kind == "summary":
+        raise rejected(record.line, "summary")
+    _require_kind(record, "end")
     reader.expect_end_of_proof()
 
 
