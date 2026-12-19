@@ -2,5 +2,6 @@
 
 from .diagnostics import Diagnostic
 from .parser import describe
+from .proof import run
 
-__all__ = ["Diagnostic", "describe"]
+__all__ = ["Diagnostic", "describe", "run"]
