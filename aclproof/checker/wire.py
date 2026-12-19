@@ -13,6 +13,9 @@ from .diagnostics import rejected
 
 MAX_RECORD_BYTES = 512
 
+# A string holds any byte from space to tilde except the quote and the backslash,
+# so an escape cannot be written. _ANY_VALUE splits a line into values, and is
+# only used once _RECORD has matched all of it: both then see the same values.
 _VALUE = rb'"[ !#-\[\]-~]*"|(?:0|[1-9][0-9]{0,9})|true|false|null'
 _ANY_VALUE = re.compile(_VALUE)
 _RECORD = re.compile(rb"\[(?:" + _VALUE + rb")(?:,(?:" + _VALUE + rb"))*\]")

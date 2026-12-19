@@ -38,6 +38,7 @@ class EmptyAclTest(CheckerTestCase):
         self.assert_acl_refused(b"\r\n", f"EMPTY_ACL acl:2:1 {EMPTY}")
         # Two spaces and a tab are three raw bytes, so end of file is column 4.
         self.assert_acl_refused(b"  \t", f"EMPTY_ACL acl:1:4 {EMPTY}")
+        self.assert_acl_refused(b"\n \t", f"EMPTY_ACL acl:2:3 {EMPTY}")
 
     def test_header_only(self):
         self.assert_acl_refused(HEADER, f"EMPTY_ACL acl:2:1 {EMPTY}")
@@ -59,6 +60,7 @@ class HeaderTest(CheckerTestCase):
             (b"ip access-list named WEB\n", "1:16"),
             (b"ip access-list extended 9WEB\n", "1:25"),
             (b"ip access-list extended W-B\n", "1:25"),
+            (b"ip access-list extended W_B\n", "1:25"),
             (b"ip access-list extended WEB x\n", "1:29"),
             (b"\n  interface Gi0\n", "2:3"),
         ):
@@ -174,6 +176,22 @@ class SourceLimitTest(CheckerTestCase):
             acl[:1_048_577], "INPUT_TOO_LARGE acl:16385:37 input byte limit exceeded"
         )
 
+    def test_files_of_exactly_the_limit_are_read(self):
+        acl = ACL + (b" " * 4095 + b"\n") * 255 + b" " * 4050
+        ticket = b"permit tcp any any".ljust(4096)
+        self.assertEqual(len(acl), 1_048_576)
+        found = describe("check", {"old": acl, "new": ACL, "ticket": ticket})
+        self.assertEqual(found[2][4:6], ("permit", "tcp"))
+
+    def test_forbidden_byte_names_the_ticket_or_the_packet(self):
+        self.assert_ticket_refused(
+            b"permit ip any\x0bany\n", "BAD_BYTE ticket:1:14 invalid byte 0x0B"
+        )
+        found = self.refusal(
+            describe, "decide", {"acl": ACL, "packet": b"\ntcp \xff\n"}
+        )
+        self.assertEqual(str(found), "BAD_BYTE packet:2:5 invalid byte 0xFF")
+
     def test_ticket_and_packet_byte_limit(self):
         # One trailing space per byte: the first excess byte is column 4097.
         self.assert_ticket_refused(
@@ -207,6 +225,10 @@ class SourceLimitTest(CheckerTestCase):
         self.assert_acl_refused(
             full + b"\xff", "TOO_MANY_LINES acl:4100:1 body line limit exceeded"
         )
+        # Blank lines before the header are not body lines, however many.
+        late = b"\n" * 5000 + ACL
+        (acl, _) = describe("decide", {"acl": late, "packet": PACKET})
+        self.assertEqual(acl[3][0][0], 5002)
 
 
 class SequenceTest(CheckerTestCase):
@@ -237,6 +259,16 @@ class SequenceTest(CheckerTestCase):
             "decide",
             {"acl": HEADER + b"10 remark x\npermit ip any any\n", "packet": PACKET},
         )
+
+    def test_order_is_numeric_up_to_the_highest_number(self):
+        # As text, 10 and 2147483647 would both come before 9.
+        body = (
+            b"2147483647 deny ip any any\n10 permit tcp any any\n"
+            b"9 permit udp any any\n1 permit icmp any any\n"
+        )
+        (acl, _) = describe("decide", {"acl": HEADER + body, "packet": PACKET})
+        order = [(decision[0], decision[2]) for decision in acl[3]]
+        self.assertEqual(order, [(5, 1), (4, 9), (3, 10), (2, 2147483647)])
 
     def test_duplicate_sequence(self):
         self.assert_body_refused(
@@ -286,6 +318,19 @@ class RemarkTest(CheckerTestCase):
                     f"BAD_REMARK acl:2:{column} remark requires 1 to 100 bytes",
                 )
 
+    def test_text_may_hold_every_printable_byte(self):
+        # Space to tilde are 95 bytes, so they fit in one remark.
+        for text in (bytes(range(0x20, 0x7F)), b"a\tb", b"~", b"!"):
+            remark = b"remark " + text + b"\npermit ip any any\n"
+            (acl, _) = describe("decide", {"acl": HEADER + remark, "packet": PACKET})
+            self.assertEqual(acl[3][0][0], 3)
+        for byte in (*range(9), *range(11, 32), *range(0x7F, 256)):
+            with self.subTest(byte=byte):
+                self.assert_body_refused(
+                    b"remark " + bytes([byte]) + b"x\n",
+                    f"BAD_BYTE acl:2:8 invalid byte 0x{byte:02X}",
+                )
+
     def test_text_limit_is_measured_after_trimming(self):
         fits = b"remark  " + b"x" * 100 + b" \t\npermit ip any any\n"
         describe("decide", {"acl": HEADER + fits, "packet": PACKET})
@@ -308,6 +353,7 @@ class PortTest(CheckerTestCase):
             (b"range", 25),
             (b"range 80", 28),
             (b"range 1 70000", 28),
+            (b"range 1 -", 28),
         ):
             with self.subTest(tail=tail):
                 self.assert_body_refused(
@@ -327,8 +373,13 @@ class PortTest(CheckerTestCase):
         for rule, column, token in (
             (b"permit tcp any any eq ftp-data", 23, "ftp-data"),
             (b"permit tcp any any range www 90", 26, "www"),
+            (b"permit tcp any any range 1 www", 28, "www"),
             (b"permit udp any any eq www", 23, "www"),
+            (b"permit tcp any any eq WWW", 23, "WWW"),
+            (b"permit udp any any eq DNS", 23, "DNS"),
             (b"permit tcp any any gt 80", 20, "gt"),
+            (b"permit tcp any any lt 80", 20, "lt"),
+            (b"permit udp any any neq 80", 20, "neq"),
             (b"permit ip any any eq 80", 19, "eq"),
             (b"permit icmp any any range 1 2", 21, "range"),
         ):
@@ -339,10 +390,12 @@ class PortTest(CheckerTestCase):
                 )
 
     def test_source_port(self):
-        self.assert_body_refused(
-            b"permit tcp any eq 80 any\n",
-            "SOURCE_PORT acl:2:16 source port operator eq unsupported",
-        )
+        for operator in ("eq", "range", "lt", "gt", "neq"):
+            with self.subTest(operator=operator):
+                self.assert_body_refused(
+                    f"permit tcp any {operator} 80 any\n".encode(),
+                    f"SOURCE_PORT acl:2:16 source port operator {operator} unsupported",
+                )
 
 
 class FieldTest(CheckerTestCase):
@@ -352,6 +405,7 @@ class FieldTest(CheckerTestCase):
             (b"10", "BAD_ACTION acl:2:3 expected permit or deny"),
             (b"permit", "MISSING_PROTOCOL acl:2:7 expected protocol before source"),
             (b"permit any any", "MISSING_PROTOCOL acl:2:8 expected protocol before source"),
+            (b"permit host 10.0.0.1 any", "MISSING_PROTOCOL acl:2:8 expected protocol before source"),
             (b"permit 10.0.0.1 any", "MISSING_PROTOCOL acl:2:8 expected protocol before source"),
             (b"permit 6 any any", "UNSUPPORTED_PROTOCOL acl:2:8 unsupported protocol 6"),
             # Token details stop after 32 bytes (§4.3 diagnostic dispatch).
@@ -369,6 +423,8 @@ class FieldTest(CheckerTestCase):
             (b"permit icmp any any echo", "ICMP_QUALIFIER acl:2:21 unsupported ICMP qualifier echo"),
             (b"permit icmp any any log echo", "EXTRA_TOKEN acl:2:25 unexpected token echo"),
             (b"permit ip any any log log", "EXTRA_TOKEN acl:2:23 unexpected token log"),
+            (b"permit ip any any logging", "EXTRA_TOKEN acl:2:19 unexpected token logging"),
+            (b"permit ip any any LOG", "EXTRA_TOKEN acl:2:19 unexpected token LOG"),
             (b"permit tcp any any eq 80 443", "EXTRA_TOKEN acl:2:26 unexpected token 443"),
             (b"permit tcp any any eq 80 eq 443", "EXTRA_TOKEN acl:2:26 unexpected token eq"),
         ):
@@ -391,6 +447,37 @@ class FieldTest(CheckerTestCase):
                     body + b"\n",
                     f"UNSUPPORTED_KEYWORD acl:2:{column} unsupported keyword {token}",
                 )
+
+
+    def test_every_unsupported_keyword(self):
+        # The list in §4.3, then the six flags again with a sign.
+        words = (
+            "established fragments time-range object-group dscp precedence tos "
+            "option ttl match-all match-any syn ack fin psh rst urg "
+            "+syn +ack +fin +psh +rst +urg -syn -ack -fin -psh -rst -urg"
+        ).split()
+        self.assertEqual(len(words), 29)
+        written = [(word, word) for word in words]
+        # A separated sign counts as part of the flag and is where it starts.
+        written += [(f"{word[0]} {word[1:]}", word) for word in words if word[0] in "+-"]
+        for text, word in written:
+            with self.subTest(text=text):
+                self.assert_body_refused(
+                    f"permit tcp any any {text}\n".encode(),
+                    f"UNSUPPORTED_KEYWORD acl:2:20 unsupported keyword {word}",
+                )
+
+
+    def test_signs_that_do_not_make_a_flag(self):
+        for text, expected in (
+            ("tcp any any +", "EXTRA_TOKEN acl:2:20 unexpected token +"),
+            ("tcp any any - 5", "EXTRA_TOKEN acl:2:20 unexpected token -"),
+            ("tcp any any ~syn", "EXTRA_TOKEN acl:2:20 unexpected token ~syn"),
+            ("tcp any any ++syn", "EXTRA_TOKEN acl:2:20 unexpected token ++syn"),
+            ("+", "UNSUPPORTED_PROTOCOL acl:2:8 unsupported protocol +"),
+        ):
+            with self.subTest(text=text):
+                self.assert_body_refused(f"permit {text}\n".encode(), expected)
 
 
 class TicketTest(CheckerTestCase):
@@ -426,10 +513,20 @@ class PacketTest(CheckerTestCase):
             (b"6 1.1.1.1 2.2.2.2\n", "1:18"),
             (b"tcp 1.1.1.1 2.2.2.2 www\n", "1:21"),
             (b"icmp 1.1.1.1 2.2.2.2 8\n", "1:22"),
+            (b"tcp 1.1.1.1 2.2.2.2 80 90\n", "1:24"),
+            (b"17 1.1.1.1 2.2.2.2 80 x\n", "1:23"),
+            (b"icmp\n", "1:5"),
+            (b"icmp 1.1.1.1\n", "1:13"),
+            (b"tcp 1.1.1.1\n", "1:12"),
             (b"tcp 1.1.1.1 2.2.2.2 80\nudp 1.1.1.1 2.2.2.2 80\n", "2:1"),
         ):
             with self.subTest(packet=packet):
                 self.assert_packet_refused(packet, location)
+
+
+    def test_blank_lines_around_the_packet(self):
+        found = describe("decide", {"acl": ACL, "packet": b"\n \t\r\n" + PACKET + b"\n \n"})
+        self.assertEqual(found[1], ("packet", "packet", 6, 3221225985, 167772165, 443))
 
 
 class ChosenReadingTest(CheckerTestCase):
@@ -446,6 +543,15 @@ class ChosenReadingTest(CheckerTestCase):
             b"permit icmp any any (5 matches)\n", f"SHOW_OUTPUT acl:2:21 {DISPLAY}"
         )
 
+    def test_number_or_alias_after_an_icmp_destination_is_a_qualifier(self):
+        # An ICMP type is a bare number, so it is never taken for a stray port.
+        for token in ("8", "65535", "www"):
+            rule = f"permit icmp any any {token}\n".encode()
+            detail = f"unsupported ICMP qualifier {token}"
+            with self.subTest(token=token):
+                self.assert_body_refused(rule, f"ICMP_QUALIFIER acl:2:21 {detail}")
+                self.assert_ticket_refused(rule, f"ICMP_QUALIFIER ticket:1:21 {detail}")
+
     def test_prompt_must_end_the_first_token(self):
         self.assert_acl_refused(b"R1#show run\n", f"BAD_HEADER acl:1:1 {BAD_HEADER}")
 
@@ -461,6 +567,10 @@ class ChosenReadingTest(CheckerTestCase):
         for body, expected in (
             # Only "ip access-list" counts as another header inside a body.
             (b"access-list 101 permit ip any any", "BAD_ACTION acl:2:1 expected permit or deny"),
+            (b"ip", "BAD_ACTION acl:2:1 expected permit or deny"),
+            (b"ip route", "BAD_ACTION acl:2:1 expected permit or deny"),
+            (b"no access-list", "BAD_ACTION acl:2:1 expected permit or deny"),
+            (b"~5 permit ip any any", "BAD_ACTION acl:2:1 expected permit or deny"),
             # Any token with a dot is a dotted token.
             (b"permit x.y any any", "MISSING_PROTOCOL acl:2:8 expected protocol before source"),
             # The source is incomplete, so this is not yet a source port.

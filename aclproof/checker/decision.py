@@ -250,7 +250,12 @@ def _unsupported_port(cursor: Cursor, token: Token) -> Diagnostic:
 def _parse_suffix(
     cursor: Cursor, selector: str, is_ticket: bool, warnings: list[SourceWarning]
 ) -> None:
-    """Accept one logging token on an ACL decision and nothing else."""
+    """Accept one logging token on an ACL decision and nothing else.
+
+    The first case that fits names the fault (§4.3):
+    an unsupported keyword, a logging token on a ticket, "(" as display output,
+    anything else right after an ICMP destination, then any other token.
+    """
     _refuse_keyword(cursor)
     token = cursor.peek()
     if token is not None and token.text in LOGGING:

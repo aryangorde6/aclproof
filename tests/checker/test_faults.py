@@ -7,13 +7,32 @@ from pathlib import Path
 from unittest import mock
 
 import aclproof.checker
-from aclproof.checker import api, budget, describe, verifier, verify
+from aclproof.checker import api, budget, describe, diagnostics, verifier, verify
 from aclproof.checker.regions import IMPLICIT_DENY
 from tests.checker.naive_producer import produce
 from tests.checker.support import ACL, HEADER, PACKET, CheckerTestCase
 
 CHANGE = {"old": HEADER + b"deny ip any any\n", "new": ACL}
 PROOF = "".join(record + "\n" for record in produce("diff", CHANGE)).encode()
+
+
+class ExitStatusTest(CheckerTestCase):
+    def test_every_code_has_its_exit_status(self):
+        # The §4.3 table. Exit 3 is only for "no verified answer".
+        refused = (
+            "USAGE IO_ERROR INPUT_TOO_LARGE TOO_MANY_LINES LINE_TOO_LONG BAD_BYTE "
+            "SHOW_OUTPUT UNSUPPORTED_ACL BAD_HEADER MULTIPLE_ACLS NAME_MISMATCH "
+            "EMPTY_ACL BAD_REMARK BAD_SEQUENCE MIXED_SEQUENCE DUPLICATE_SEQUENCE "
+            "DUPLICATE_ACE BAD_ACTION MISSING_PROTOCOL UNSUPPORTED_PROTOCOL "
+            "BAD_ADDRESS BAD_WILDCARD UNSUPPORTED_WILDCARD SOURCE_PORT "
+            "UNSUPPORTED_PORT BAD_PORT BAD_RANGE UNSUPPORTED_KEYWORD ICMP_QUALIFIER "
+            "EXTRA_TOKEN INVALID_TICKET INVALID_PACKET"
+        )
+        unanswered = "INDETERMINATE CHECK_FAILED INTERNAL_ERROR"
+        for codes, status in ((refused, 2), (unanswered, 3)):
+            for code in codes.split():
+                found = diagnostics.failure(code, "acl", 1, 1, "detail")
+                self.assertEqual((code, found.exit_status), (code, status))
 
 
 class InternalErrorTest(CheckerTestCase):
@@ -68,6 +87,9 @@ class DeadlineTest(CheckerTestCase):
         # release.
         reads = self.assert_every_clock_read_can_stop(describe, "diff", CHANGE)
         self.assertEqual(reads, 6)
+        # A last line without a line feed is timed like any other.
+        cut = {role: text[:-1] for role, text in CHANGE.items()}
+        self.assertEqual(self.assert_every_clock_read_can_stop(describe, "diff", cut), 6)
 
     def test_verify(self):
         # One read before the inputs, four lines, one before the proof, one for
@@ -75,6 +97,28 @@ class DeadlineTest(CheckerTestCase):
         # roots, 4 leaves, witness, summary, end.
         reads = self.assert_every_clock_read_can_stop(verify, "diff", CHANGE, PROOF)
         self.assertEqual(reads, 1 + 4 + 1 + 14 + 1)
+
+    def test_time_spent_preparing_the_answer_counts(self):
+        # Thousands of warnings take a while to format. Here the first one is
+        # enough to use up the time, long after the last record was read.
+        inputs = {"old": HEADER + b"deny ip any any log\n", "new": ACL}
+        proof = "".join(record + "\n" for record in produce("diff", inputs)).encode()
+        clock = mock.Mock()
+        clock.monotonic.return_value = 0.0
+        formatted = []
+
+        def slow(warning):
+            clock.monotonic.return_value = 9.0
+            formatted.append(warning)
+            return warning
+
+        with (
+            mock.patch.object(budget, "time", clock),
+            mock.patch.object(verifier, "_printable", slow),
+        ):
+            found = self.refusal(verify, "diff", inputs, proof, deadline=5.0)
+        self.assertEqual(str(found), "INDETERMINATE request:1:1 limit time exceeded")
+        self.assertEqual(len(formatted), 1)
 
     def test_clock_is_read_during_long_scans(self):
         spent = budget.Budget(deadline=0.0)
@@ -93,6 +137,11 @@ class DeadlineTest(CheckerTestCase):
             lambda: spent.compare(9),
         ):
             self.assertIn("limit time exceeded", str(self.refusal(call)))
+
+    def test_limits_of_the_contract(self):
+        self.assertEqual(budget.MAX_PROOF_BYTES, 4_194_304)
+        self.assertEqual(budget.MAX_LEAVES, 20_000)
+        self.assertEqual(budget.MAX_COMPARISONS, 8_000_000)
 
     def test_default_deadline_is_five_seconds_from_the_start(self):
         with mock.patch.object(budget.time, "monotonic", return_value=100.0):
@@ -117,6 +166,7 @@ class MisuseTest(CheckerTestCase):
         self.assert_usage(describe, None, CHANGE)
         self.assert_usage(describe, ["diff"], CHANGE)
         self.assert_usage(describe, "diff", [ACL, ACL])
+        self.assert_usage(describe, "diff", ["old", "new"])
 
     def test_invocation_is_checked_before_the_inputs(self):
         self.assert_usage(verify, "diff", {"old": b"", "new": b""}, None)

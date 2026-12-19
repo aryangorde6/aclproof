@@ -97,7 +97,7 @@ def parse_acl(
     check_size(role, data, MAX_ACL_BYTES)
     name = None
     header_line = 0
-    body = _Body(role)
+    body = _Body()
     for number, raw in raw_lines(data, budget):
         if name is not None and number > header_line + MAX_BODY_LINES:
             raise failure(
@@ -174,8 +174,7 @@ def _bad_header(cursor: Cursor, token: Token | None) -> Diagnostic:
 class _Body:
     """Collects the decisions of one block and refuses conflicts between them."""
 
-    def __init__(self, role: str) -> None:
-        self.role = role
+    def __init__(self) -> None:
         self.decisions: list[Decision] = []
         self.warnings: list[SourceWarning] = []
         self._first_number: dict[int, tuple[int, int]] = {}
