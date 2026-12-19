@@ -449,6 +449,14 @@ class ChosenReadingTest(CheckerTestCase):
     def test_prompt_must_end_the_first_token(self):
         self.assert_acl_refused(b"R1#show run\n", f"BAD_HEADER acl:1:1 {BAD_HEADER}")
 
+    def test_configuration_status_line_is_a_bad_header(self):
+        # The table mentions status lines, but the dispatch list that says what
+        # counts as display output does not include this one.
+        self.assert_acl_refused(
+            b"Current configuration : 75 bytes\n" + ACL,
+            f"BAD_HEADER acl:1:1 {BAD_HEADER}",
+        )
+
     def test_body_and_operand_positions(self):
         for body, expected in (
             # Only "ip access-list" counts as another header inside a body.
