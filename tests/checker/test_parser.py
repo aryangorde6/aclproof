@@ -59,6 +59,7 @@ class HeaderTest(CheckerTestCase):
             (b"ip access-list named WEB\n", "1:16"),
             (b"ip access-list extended 9WEB\n", "1:25"),
             (b"ip access-list extended W-B\n", "1:25"),
+            (b"ip access-list extended W_B\n", "1:25"),
             (b"ip access-list extended WEB x\n", "1:29"),
             (b"\n  interface Gi0\n", "2:3"),
         ):
@@ -238,6 +239,16 @@ class SequenceTest(CheckerTestCase):
             {"acl": HEADER + b"10 remark x\npermit ip any any\n", "packet": PACKET},
         )
 
+    def test_order_is_numeric_up_to_the_highest_number(self):
+        # As text, 10 and 2147483647 would both come before 9.
+        body = (
+            b"2147483647 deny ip any any\n10 permit tcp any any\n"
+            b"9 permit udp any any\n1 permit icmp any any\n"
+        )
+        (acl, _) = describe("decide", {"acl": HEADER + body, "packet": PACKET})
+        order = [(decision[0], decision[2]) for decision in acl[3]]
+        self.assertEqual(order, [(5, 1), (4, 9), (3, 10), (2, 2147483647)])
+
     def test_duplicate_sequence(self):
         self.assert_body_refused(
             b" 10 permit tcp any any\n20 deny udp any any\n  10 deny ip any any\n",
@@ -286,6 +297,19 @@ class RemarkTest(CheckerTestCase):
                     f"BAD_REMARK acl:2:{column} remark requires 1 to 100 bytes",
                 )
 
+    def test_text_may_hold_every_printable_byte(self):
+        # Space to tilde are 95 bytes, so they fit in one remark.
+        for text in (bytes(range(0x20, 0x7F)), b"a\tb", b"~", b"!"):
+            remark = b"remark " + text + b"\npermit ip any any\n"
+            (acl, _) = describe("decide", {"acl": HEADER + remark, "packet": PACKET})
+            self.assertEqual(acl[3][0][0], 3)
+        for byte in (*range(9), *range(11, 32), *range(0x7F, 256)):
+            with self.subTest(byte=byte):
+                self.assert_body_refused(
+                    b"remark " + bytes([byte]) + b"x\n",
+                    f"BAD_BYTE acl:2:8 invalid byte 0x{byte:02X}",
+                )
+
     def test_text_limit_is_measured_after_trimming(self):
         fits = b"remark  " + b"x" * 100 + b" \t\npermit ip any any\n"
         describe("decide", {"acl": HEADER + fits, "packet": PACKET})
@@ -328,6 +352,8 @@ class PortTest(CheckerTestCase):
             (b"permit tcp any any eq ftp-data", 23, "ftp-data"),
             (b"permit tcp any any range www 90", 26, "www"),
             (b"permit udp any any eq www", 23, "www"),
+            (b"permit tcp any any eq WWW", 23, "WWW"),
+            (b"permit udp any any eq DNS", 23, "DNS"),
             (b"permit tcp any any gt 80", 20, "gt"),
             (b"permit ip any any eq 80", 19, "eq"),
             (b"permit icmp any any range 1 2", 21, "range"),
@@ -369,6 +395,8 @@ class FieldTest(CheckerTestCase):
             (b"permit icmp any any echo", "ICMP_QUALIFIER acl:2:21 unsupported ICMP qualifier echo"),
             (b"permit icmp any any log echo", "EXTRA_TOKEN acl:2:25 unexpected token echo"),
             (b"permit ip any any log log", "EXTRA_TOKEN acl:2:23 unexpected token log"),
+            (b"permit ip any any logging", "EXTRA_TOKEN acl:2:19 unexpected token logging"),
+            (b"permit ip any any LOG", "EXTRA_TOKEN acl:2:19 unexpected token LOG"),
             (b"permit tcp any any eq 80 443", "EXTRA_TOKEN acl:2:26 unexpected token 443"),
             (b"permit tcp any any eq 80 eq 443", "EXTRA_TOKEN acl:2:26 unexpected token eq"),
         ):
@@ -390,6 +418,25 @@ class FieldTest(CheckerTestCase):
                 self.assert_body_refused(
                     body + b"\n",
                     f"UNSUPPORTED_KEYWORD acl:2:{column} unsupported keyword {token}",
+                )
+
+
+    def test_every_unsupported_keyword(self):
+        # The list in §4.3, then the six flags again with a sign.
+        words = (
+            "established fragments time-range object-group dscp precedence tos "
+            "option ttl match-all match-any syn ack fin psh rst urg "
+            "+syn +ack +fin +psh +rst +urg -syn -ack -fin -psh -rst -urg"
+        ).split()
+        self.assertEqual(len(words), 29)
+        written = [(word, word) for word in words]
+        # A separated sign counts as part of the flag and is where it starts.
+        written += [(f"{word[0]} {word[1:]}", word) for word in words if word[0] in "+-"]
+        for text, word in written:
+            with self.subTest(text=text):
+                self.assert_body_refused(
+                    f"permit tcp any any {text}\n".encode(),
+                    f"UNSUPPORTED_KEYWORD acl:2:20 unsupported keyword {word}",
                 )
 
 

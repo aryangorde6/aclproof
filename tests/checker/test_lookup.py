@@ -192,6 +192,17 @@ class LookupTest(unittest.TestCase):
             self.assertEqual(RuleIndex(rules).intersecting(ROOTS[0], region), 0b11)
             self.assertIsNone(RuleIndex(rules).winner(ROOTS[0], region, no_count))
 
+    def test_every_position_of_the_longest_list(self):
+        # Each rule takes one address, so rule N is the only one that matches N.
+        rules = tuple(
+            make_rule(line, "tcp", (line, line), (0, 0), (0, 0)) for line in range(4096)
+        )
+        index = RuleIndex(rules)
+        for address in range(4096):
+            region = Region(address, address + 1, 0, 1, 0, 1)
+            self.assertEqual(index.intersecting(ROOTS[0], region), 1 << address)
+            self.assertEqual(index.winner(ROOTS[0], region, no_count).line, address)
+
     def test_counts_one_lookup_and_one_examined_rule(self):
         rules = tuple(
             make_rule(line, "tcp", (line, line), (0, 0), (0, 0)) for line in range(2, 102)

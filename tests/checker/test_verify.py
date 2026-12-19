@@ -91,6 +91,47 @@ class DecideTest(VerifyTestCase):
         self.assertEqual((result.verdict, result.exit_status), ("DENY", 0))
         self.assertEqual(result.point, (1, 1, 2, None, 0, None, "deny"))
 
+    def test_protocols_without_a_keyword_match_only_ip(self):
+        rules = b"permit tcp any any\npermit udp any any\npermit icmp any any\n"
+        for protocol in (0, 2, 47, 255):
+            for last, winner, verdict in (
+                (b"", '0,null,"deny"', "DENY"),
+                (b"permit ip any any\n", '5,null,"permit"', "PERMIT"),
+            ):
+                inputs = {
+                    "acl": HEADER + rules + last,
+                    "packet": f"{protocol} 0.0.0.1 0.0.0.2\n".encode(),
+                }
+                proof = encode([
+                    header("decide"),
+                    *inputs_of(inputs),
+                    f'["point",{protocol},1,2,null,{winner}]',
+                    f'["summary","{verdict}",null,0,0,0]',
+                    '["end"]',
+                ])
+                with self.subTest(protocol=protocol, verdict=verdict):
+                    self.assertEqual(verify("decide", inputs, proof).verdict, verdict)
+
+    def test_masked_range_is_printed_in_dotted_decimal(self):
+        # 1.2.3.5 with wildcard 0.0.0.1 covers 1.2.3.4 = 16909060 and 1.2.3.5.
+        inputs = {
+            "acl": HEADER + b"deny ip any 1.2.3.5 0.0.0.1\n",
+            "packet": b"icmp 0.0.0.0 1.2.3.4\n",
+        }
+        proof = encode([
+            header("decide"),
+            *inputs_of(inputs),
+            '["point",1,0,16909060,null,2,null,"deny"]',
+            '["warning","acl",2,13,"MASKED_ADDRESS","destination",16909060,16909061]',
+            '["summary","DENY",null,0,1,0]',
+            '["end"]',
+        ])
+        detail = "destination matches 1.2.3.4 through 1.2.3.5"
+        self.assertEqual(
+            verify("decide", inputs, proof).warnings,
+            (("MASKED_ADDRESS", "acl", 2, 13, detail),),
+        )
+
     def test_hand_check_for_remarks(self):
         # SPEC §4.5: the numbered remarks on lines 2 and 3 never win.
         numbered = (
@@ -131,6 +172,10 @@ class DecideTest(VerifyTestCase):
             '["point",6,3221225985,167772165,"443",2,null,"permit"]',
             '["point",06,3221225985,167772165,443,2,null,"permit"]',  # padding
             '["point",-6,3221225985,167772165,443,2,null,"permit"]',
+            '["point",+6,3221225985,167772165,443,2,null,"permit"]',
+            '["point",6,-0,167772165,443,2,null,"permit"]',  # zero has no sign
+            '["point",6,00,167772165,443,2,null,"permit"]',
+            '["point",6,NaN,167772165,443,2,null,"permit"]',
             '["point",6.0,3221225985,167772165,443,2,null,"permit"]',
             '["point",6e0,3221225985,167772165,443,2,null,"permit"]',
             '["point",6,32212259850,167772165,443,2,null,"permit"]',  # 11 digits
@@ -148,6 +193,40 @@ class DecideTest(VerifyTestCase):
         ):
             with self.subTest(record=record[:60]):
                 self.rejects(self.replaced(4, record), 4, "format")
+
+    def test_type_of_every_field(self):
+        # One well-formed record of each kind, with the §4.4 type of each field:
+        # S string, U unsigned, B boolean, and ? where null is allowed too.
+        values = {"S": '"x"', "U": "7", "B": "true", "null": "null"}
+        for kind, types in (
+            ("header", "U U S S S"),
+            ("input", "S U S"),
+            ("root", "S"),
+            ("split", "S U"),
+            ("leaf", "U U? S U U? S B?"),
+            ("point", "U U U U? U U? S"),
+            ("warning", "S U U S S U? U?"),
+            ("witness", "S U U U U? U U? S S U U? S"),
+            ("summary", "S B? U U U"),
+            ("end", ""),
+        ):
+            types = types.split()
+            good = [f'"{kind}"', *(values[name[0]] for name in types)]
+            # Line 4 is the place of the point. Form is checked before place, so
+            # a well-formed record of another kind is coverage there.
+            reason = "binding" if kind == "point" else "coverage"
+            self.rejects(self.replaced(4, f"[{','.join(good)}]"), 4, reason)
+            self.rejects(self.replaced(4, f"[{','.join([*good, '7'])}]"), 4, "format")
+            for position, name in enumerate(types, start=1):
+                for given, value in values.items():
+                    if given == name[0]:
+                        continue
+                    allowed = given == "null" and name.endswith("?")
+                    record = f"[{','.join([*good[:position], value, *good[position + 1:]])}]"
+                    with self.subTest(record=record):
+                        self.rejects(
+                            self.replaced(4, record), 4, reason if allowed else "format"
+                        )
 
     def test_record_length_limit(self):
         # Both records are well formed. Only the longer one is over 512 bytes,
@@ -694,6 +773,39 @@ class FindingsTest(VerifyTestCase):
         self.assertEqual(verify("diff", inputs, opened).witnesses[0][1], 47)
 
 
+class LongListTest(VerifyTestCase):
+    """The longest list allowed: 4,096 decisions, and only the last one matters."""
+
+    def test_last_rule_cannot_be_hidden(self):
+        # Line 2 denies UDP, 4,094 UDP lines never match, and line 4097 permits
+        # TCP. The new list denies everything, so TCP is closed.
+        udp = b"".join(b"permit udp any any eq %d\n" % port for port in range(4094))
+        rules = b"deny udp any any\n" + udp + b"permit tcp any any\n"
+        inputs = {"old": HEADER + rules, "new": HEADER + b"deny ip any any\n"}
+        implicit = '["leaf",0,null,"deny",2,null,"deny",null]'
+
+        def proof(tcp_leaf, *closing):
+            return encode([
+                header("diff"),
+                *inputs_of(inputs),
+                '["root","TCP"]', tcp_leaf,
+                '["root","UDP"]', '["leaf",2,null,"deny",2,null,"deny",null]',
+                '["root","ICMP"]', implicit,
+                '["root","OTHER"]', implicit,
+                *closing,
+                '["end"]',
+            ])  # fmt: skip
+
+        honest = proof(
+            '["leaf",4097,null,"permit",2,null,"deny",null]',
+            '["witness","CLOSED",6,0,0,0,4097,null,"permit","permit",2,null,"deny"]',
+            '["summary","CHANGED",null,4,0,1]',
+        )
+        self.assertEqual(verify("diff", inputs, honest).verdict, "CHANGED")
+        hidden = proof(implicit, '["summary","UNCHANGED",null,4,0,0]')
+        self.assert_rejected("diff", inputs, hidden, 5, "winner")
+
+
 class LimitTest(VerifyTestCase):
     inputs = {"old": HEADER + b"deny ip any any\n", "new": HEADER + b"deny ip any any\n"}
 
@@ -715,6 +827,20 @@ class LimitTest(VerifyTestCase):
             [header("diff"), *inputs_of(self.inputs), '["root","TCP"]', *cuts]
         )
         self.assert_exhausted(proof, "proof:20001:1 limit leaves")
+
+    def test_the_last_leaf_allowed(self):
+        # Four boxes and 19,996 cuts make exactly 20,000 leaves. Each cut takes
+        # one address off the top, so its high side is a leaf of its own.
+        cuts = [f'["split","src",{cut}]' for cut in range(4_294_967_295, 4_294_947_299, -1)]
+        leaf = '["leaf",2,null,"deny",2,null,"deny",null]'
+        self.assertEqual(len(cuts), 19_996)
+        rest = [item for root in ("UDP", "ICMP", "OTHER") for item in (f'["root","{root}"]', leaf)]
+        proof = encode([
+            header("diff"), *inputs_of(self.inputs),
+            '["root","TCP"]', *cuts, *[leaf] * 19_997, *rest,
+            '["summary","UNCHANGED",null,20000,0,0]', '["end"]',
+        ])  # fmt: skip
+        self.assertEqual(verify("diff", self.inputs, proof).leaf_count, 20_000)
 
     def test_comparisons(self):
         # Each leaf costs one lookup and one examined rule per list, so four

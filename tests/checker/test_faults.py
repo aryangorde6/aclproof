@@ -7,13 +7,32 @@ from pathlib import Path
 from unittest import mock
 
 import aclproof.checker
-from aclproof.checker import api, budget, describe, verifier, verify
+from aclproof.checker import api, budget, describe, diagnostics, verifier, verify
 from aclproof.checker.regions import IMPLICIT_DENY
 from tests.checker.naive_producer import produce
 from tests.checker.support import ACL, HEADER, PACKET, CheckerTestCase
 
 CHANGE = {"old": HEADER + b"deny ip any any\n", "new": ACL}
 PROOF = "".join(record + "\n" for record in produce("diff", CHANGE)).encode()
+
+
+class ExitStatusTest(CheckerTestCase):
+    def test_every_code_has_its_exit_status(self):
+        # The §4.3 table. Exit 3 is only for "no verified answer".
+        refused = (
+            "USAGE IO_ERROR INPUT_TOO_LARGE TOO_MANY_LINES LINE_TOO_LONG BAD_BYTE "
+            "SHOW_OUTPUT UNSUPPORTED_ACL BAD_HEADER MULTIPLE_ACLS NAME_MISMATCH "
+            "EMPTY_ACL BAD_REMARK BAD_SEQUENCE MIXED_SEQUENCE DUPLICATE_SEQUENCE "
+            "DUPLICATE_ACE BAD_ACTION MISSING_PROTOCOL UNSUPPORTED_PROTOCOL "
+            "BAD_ADDRESS BAD_WILDCARD UNSUPPORTED_WILDCARD SOURCE_PORT "
+            "UNSUPPORTED_PORT BAD_PORT BAD_RANGE UNSUPPORTED_KEYWORD ICMP_QUALIFIER "
+            "EXTRA_TOKEN INVALID_TICKET INVALID_PACKET"
+        )
+        unanswered = "INDETERMINATE CHECK_FAILED INTERNAL_ERROR"
+        for codes, status in ((refused, 2), (unanswered, 3)):
+            for code in codes.split():
+                found = diagnostics.failure(code, "acl", 1, 1, "detail")
+                self.assertEqual((code, found.exit_status), (code, status))
 
 
 class InternalErrorTest(CheckerTestCase):
