@@ -213,7 +213,7 @@ class DecideTest(VerifyTestCase):
 
 
 class TwoWriterHandCheckTest(VerifyTestCase):
-    """SPEC §4.5, "Hand check for the two writers": four unsplit roots."""
+    """SPEC §4.5, the first worked example: four unsplit roots."""
 
     inputs = {
         "old": HEADER + b"deny ip any any\n",
@@ -729,9 +729,10 @@ class LimitTest(VerifyTestCase):
             self.assert_exhausted(proof, "proof:11:1 limit comparisons")
 
     def test_ticket_and_replay_count_as_comparisons(self):
-        # Reading 18 in the notes. Four leaves cost 4 each as above, plus one
-        # ticket test each: 20. The witness replay tests one old rule, one new
-        # rule and the ticket: 23. Line 12 is the last leaf, line 13 the witness.
+        # Testing a leaf or a packet against the ticket counts as one comparison.
+        # Four leaves cost 4 each as above, plus one ticket test each: 20. The
+        # witness replay tests one old rule, one new rule and the ticket: 23.
+        # Line 12 is the last leaf, line 13 the witness.
         case = TwoWriterHandCheckTest()
         proof = encode(case.records())
         with mock.patch.object(budget, "MAX_COMPARISONS", 23):

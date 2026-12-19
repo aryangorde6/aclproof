@@ -100,7 +100,7 @@ class DeadlineTest(CheckerTestCase):
 
 
 class MisuseTest(CheckerTestCase):
-    """Reading 13 in the notes: anything but bytes is a wrong invocation."""
+    """Inputs and proofs are bytes. The contract is silent on other types, so they are USAGE."""
 
     def assert_usage(self, call, *args):
         found = self.refusal(call, *args)
