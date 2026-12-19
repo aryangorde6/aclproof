@@ -192,6 +192,8 @@ class _TreeVerifier:
 
         category, _ = self._judge(old, new, inside)
         if category is not None:
+            # Leaves come in the order of the cuts. After a cut on the port, a
+            # later leaf can hold a lower source, so every leaf is compared.
             corner = (index, region.src_lo, region.dst_lo, region.port_lo or 0)
             least = self._least_corner.get(category, corner)
             self._least_corner[category] = min(least, corner)
@@ -259,7 +261,12 @@ def _check_findings(
     witnesses: tuple[tuple, ...],
     summary: tuple,
 ) -> None:
-    """Match the closing records. An absent one shows at the next record."""
+    """Match the closing records: warnings, witnesses, summary, end.
+
+    Reading a later section while a record is due means that record is missing.
+    One more of the same kind means a surplus record. Both are named after the
+    section. Any other kind is out of order, which is coverage.
+    """
     record = reader.read()
     for warning in warnings:
         if record.kind in ("witness", "summary"):

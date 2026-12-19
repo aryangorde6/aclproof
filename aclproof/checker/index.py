@@ -22,7 +22,12 @@ class _Axis:
         self._ends, self._finished = _running_sets([end for _, end in intervals])
 
     def overlapping(self, low: int, end: int) -> int:
-        """Rules that start before end and have not finished at low."""
+        """Rules that start before end and have not finished at low.
+
+        Take rule 0 on [0, 5) and rule 1 on [5, 9). The box [0, 5) meets only
+        rule 0, because rule 1 starts at 5 and not before it: bisect_left. The box
+        [5, 7) meets only rule 1, because rule 0 has finished at 5: bisect_right.
+        """
         started = self._started[bisect_left(self._starts, end)]
         finished = self._finished[bisect_right(self._ends, low)]
         return started & ~finished
