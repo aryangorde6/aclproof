@@ -57,7 +57,28 @@ class Axis:
     def __init__(self, intervals: list[Interval], deadline: float):
         self.starts = Prefix([lo for lo, _ in intervals], deadline)
         self.ends = Prefix([hi for _, hi in intervals], deadline)
-        self.frequency = Counter(x for pair in intervals for x in pair)
+        self.frequency = Counter()
+        self.unique_points = len(self.starts.keys) == len(intervals)
+        for low, high in intervals:
+            check_time(deadline)
+            self.frequency[low] += 1
+            self.frequency[high] += 1
+            if low + 1 != high:
+                self.unique_points = False
+
+    def balanced_cut(self, interval: Interval, active: int, budget: Budget) -> int | None:
+        # A sorted run of distinct hosts or ports would otherwise create a
+        # linear spine. Cut at the median only if every point between the
+        # endpoints is active, so this boundary is already necessary.
+        if not self.unique_points or active < 2:
+            return None
+        budget.examine()
+        low, high = interval
+        keys = self.starts.keys
+        first = bisect_left(keys, low)
+        if bisect_left(keys, high) - first == active:
+            return keys[first + active // 2]
+        return None
 
     def overlaps(self, low: int, high: int) -> int:
         # [a,b) intersects [low,high) iff a < high and b > low.
@@ -106,6 +127,8 @@ class Index:
                         best = Split(k, edge)
                         score = weight
         if best is not None:
-            return best
+            k = best.axis
+            middle = self.axes[k].balanced_cut(box[k], mask.bit_count(), budget)
+            return best if middle is None else Split(k, middle)
         rule = self.rules[i]
         return rule.line, rule.seq, rule.action
