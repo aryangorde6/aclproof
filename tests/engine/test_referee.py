@@ -60,17 +60,36 @@ def entry(rng):
     return Entry(rng.choice(("permit", "deny")), selector, block(), block(), ports)
 
 
-def policy(rng):
-    # Insertion order gives the reference evaluator its priority order.
-    rules = {}
-    while len(rules) < 8:
-        item = entry(rng)
-        rules.setdefault(item, 10 * (len(rules) + 1))
+def numbered(rng, ordered):
+    rules = {item: 10 * (i + 1) for i, item in enumerate(ordered)}
     physical = list(rules)
     rng.shuffle(physical)
     text = HEADER + "".join(f"{rules[item]} {item.text()}\n" for item in physical)
     return text.encode(), [(item, (physical.index(item) + 2, seq, item.action))
                            for item, seq in rules.items()]
+
+
+def policy(rng):
+    rules = {}
+    while len(rules) < 8:
+        rules[entry(rng)] = None
+    return numbered(rng, rules)
+
+
+def services(rng, ports):
+    # All networks on each side contain the same randomly chosen host.
+    def subnet(host):
+        width = rng.choice((1, 2, 4, 8))
+        start = host - host % width
+        return range(start, start + width)
+
+    src, dst = rng.randrange(8), rng.randrange(8)
+    rules = {}
+    for port in ports:
+        action = rng.choice(("permit", "deny"))
+        rules[Entry(action, "tcp", subnet(src), subnet(dst), range(port, port + 1))] = None
+    ordered = sorted(rules, key=lambda item: len(item.src) * len(item.dst))
+    return numbered(rng, ordered)
 
 
 def first(rules, header):
@@ -144,27 +163,39 @@ class Referee(unittest.TestCase):
                 stack.append(([p for p in batch if p[axis + 1] < cut], left))
         return count
 
+    def check_pair(self, pair, left, right, change):
+        old, before = left
+        new, after = right
+        for ticket in (None, change):
+            operation = "check" if ticket else "diff"
+            with self.subTest(pair=pair, operation=operation):
+                inputs = {"old": old, "new": new}
+                if ticket:
+                    inputs["ticket"] = ticket.text().encode()
+                points, witnesses, verdict, already = enumerate_points(before, after, ticket)
+                self.assertEqual(len(points), 768)
+                body = run(operation, inputs)
+                records = iter(map(json.loads, body.splitlines()))
+                self.assertEqual(next(records), ["header", 1, 2, operation, "Tiny",
+                                                 "ipv4-unfragmented-v1"])
+                for role in inputs:
+                    self.assertEqual(next(records)[:2], ["input", role])
+                count = self.check_tree(records, points)
+                self.assertEqual(list(records), [
+                    *witnesses, ["summary", verdict, already, count, 0, len(witnesses)],
+                    ["end"],
+                ])
+
     def test_seeded_differential(self):
         rng = random.Random(431205)
         for i in range(100):
-            old, before = policy(rng)
-            new, after = policy(rng)
-            for ticket in (None, entry(rng)):
-                operation = "check" if ticket else "diff"
-                with self.subTest(pair=i, operation=operation):
-                    inputs = {"old": old, "new": new}
-                    if ticket:
-                        inputs["ticket"] = ticket.text().encode()
-                    points, witnesses, verdict, already = enumerate_points(before, after, ticket)
-                    self.assertEqual(len(points), 768)
-                    body = run(operation, inputs)
-                    records = iter(map(json.loads, body.splitlines()))
-                    self.assertEqual(next(records), ["header", 1, 2, operation, "Tiny",
-                                                     "ipv4-unfragmented-v1"])
-                    for role in inputs:
-                        self.assertEqual(next(records)[:2], ["input", role])
-                    count = self.check_tree(records, points)
-                    self.assertEqual(list(records), [
-                        *witnesses, ["summary", verdict, already, count, 0, len(witnesses)],
-                        ["end"],
-                    ])
+            self.check_pair(i, policy(rng), policy(rng), entry(rng))
+
+    def test_nested_services(self):
+        rng = random.Random(59027)
+        for i in range(50):
+            # Alternate one rule per port and competing rules on each port.
+            ports = list(range(4)) * (1 + i % 2)
+            left, right = services(rng, ports), services(rng, ports)
+            ticket, _ = rng.choice(right[1])
+            self.check_pair(i, left, right, ticket)

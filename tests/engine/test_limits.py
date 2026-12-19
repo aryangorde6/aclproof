@@ -107,6 +107,17 @@ class Limits(unittest.TestCase):
         with patch.object(budget, "MAX_TESTS", 38):
             self.assertEqual(json.loads(run("diff", data).splitlines()[-2])[1], "CHANGED")
 
+    def test_cut_lookup_charged(self):
+        data = {"old": HEADER + b"deny tcp any any eq 0", "new": HEADER + b"deny ip any any"}
+        # §4.5 counts the index lookup scoring the only interior edge.
+        # TCP root: selector + three axes + candidate + that lookup = 6.
+        # Children: 10 and 9 (no old winner above zero). Other roots:
+        # three old selector misses and 5+4+4 new lookups. No replay.
+        with patch.object(budget, "MAX_TESTS", 40):
+            self.limit("comparisons", run, "diff", data)
+        with patch.object(budget, "MAX_TESTS", 41):
+            self.assertEqual(json.loads(run("diff", data).splitlines()[-2])[1], "UNCHANGED")
+
     def test_production_constants_and_boundaries(self):
         self.assertEqual((budget.MAX_TESTS, budget.MAX_BYTES, budget.MAX_LEAVES),
                          (8000000, 4194304, 20000))
