@@ -80,7 +80,7 @@ One command runs all of them, from the repository root:
 python3 -m unittest
 ```
 
-There are 229 tests, and they take about 20 seconds.
+There are 267 tests, and they take about half a minute.
 
 ## Try to break it
 
@@ -137,7 +137,7 @@ The full rules are in [docs/SPEC.md](docs/SPEC.md), and comments in the code cit
 | `aclproof/engine/` | Finds the answer and writes the proof |
 | `aclproof/checker/` | Checks the proof. Imports nothing from the engine |
 | `aclproof/cli.py` | Reads the files, runs both and prints the result |
-| `tests/` | One folder for each half, plus tests of the whole program |
+| `tests/` | One folder for each half, plus tests of the whole program. `tests/hostile/` was written from the spec alone, without seeing the code |
 | `tools/benchmark.py` | Times it on large lists |
 
 ## Claims and their tests
@@ -148,7 +148,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 |---|---|
 | The wrong list above permits 256 addresses, and both mistakes are found | `tests.test_review_cases.SameCountWrongPackets` |
 | Numbered lines run in number order, and unnumbered ones in file order | `tests.checker.test_describe.DescribeTest` |
-| Answers match a brute-force check of small random lists | `tests.engine.test_referee.Referee`, `tests.checker.test_end_to_end.HonestProofTest` |
+| Answers match a brute-force check of small random lists | `tests.engine.test_referee.Referee`, `tests.checker.test_end_to_end.HonestProofTest`, `tests.hostile.test_changes.Changes.test_seeded_check_against_first_match` |
 | A valid proof altered in each field, record and length in turn is refused | `tests.checker.test_end_to_end.AlteredProofTest` |
 | A proof altered at random never gives a different answer | `tests.test_agreement.AlteredProofs` |
 | The two parsers give the same answer on 4,000 files with one mistake each | `tests.test_agreement.SameReading` |
@@ -158,7 +158,8 @@ A test fails if a name in this table stops existing, or if a command on this pag
 | `verify` works without the engine | `tests.test_cli.SavedProof` |
 | Protocols other than TCP, UDP and ICMP are covered | `tests.engine.test_compare.Comparisons.test_only_other`, `tests.test_cli.SavedProof.test_leaving_out_the_other_protocols_is_rejected` |
 | The first and last address and port of a range are handled | `tests.checker.test_verify.FarEdgeTest`, `tests.engine.test_decide.Decide.test_packet_classes` |
-| Empty, malformed, huge and ambiguous files are refused at the exact byte | `tests.test_review_cases.FourKindsOfJudgeInput` |
+| Empty, malformed, huge and ambiguous files are refused at the exact byte | `tests.test_review_cases.FourKindsOfJudgeInput`, `tests.hostile.test_inputs.Inputs` |
+| False proofs written by hand from the spec are refused, and true ones accepted | `tests.hostile.test_proofs.Proofs` |
 | An unexpected fault gives exit 3, with no answer and no traceback | `tests.test_cli.Faults`, `tests.engine.test_boundary.Boundary` |
 | If the answer cannot be written, the exit status is 2 and not a verdict | `tests.test_cli.BrokenOutput` |
 | Reaching a size or time limit gives exit 3 and no answer | `tests.engine.test_limits.Limits`, `tests.checker.test_verify.LimitTest` |
