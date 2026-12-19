@@ -27,7 +27,7 @@ def findings(records):
 
 class Comparisons(unittest.TestCase):
     def test_hand_check_bytes(self):
-        # §4.5 hand check for the two writers. UDP is the first outside root.
+        # §4.5 worked example. UDP is the first outside root.
         data = {"old": HEADER + DENY, "new": HEADER + PERMIT,
                 "ticket": b"permit tcp any any\n"}
         expected = (

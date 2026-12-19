@@ -108,7 +108,7 @@ def _policy(source: Source, required_name: str | None = None) -> Policy:
             line.fail("MIXED_SEQUENCE", "mixed sequence numbering", first)
 
         rule = decision(line, seq, warnings)
-        # §4.3 gives syntax priority over duplicates. Ruling 1 distinguishes
+        # §4.3 gives syntax priority over duplicates. §4.6 ruling 1 distinguishes
         # the sequence-token location from the action-token location.
         if seq is not None:
             if seq in numbers:

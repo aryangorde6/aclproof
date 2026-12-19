@@ -1,4 +1,4 @@
-"""Source positions and diagnostic priority from §§4.1–4.3 and INTERFACE."""
+"""Source positions and diagnostic priority from §§4.1–4.3 and the §4.6 rulings."""
 
 import unittest
 
