@@ -80,7 +80,7 @@ One command runs all of them, from the repository root:
 python3 -m unittest
 ```
 
-There are 284 tests, and they take about half a minute.
+There are 308 tests, and they take about half a minute.
 
 ## Try to break it
 
@@ -162,7 +162,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 | False proofs written by hand from the spec are refused, and true ones accepted | `tests.hostile.test_proofs.Proofs` |
 | An unexpected fault gives exit 3, with no answer and no traceback | `tests.test_cli.Faults`, `tests.engine.test_boundary.Boundary` |
 | If the answer cannot be written, the exit status is 2 and not a verdict | `tests.test_cli.BrokenOutput` |
-| Reaching a size or time limit gives exit 3 and no answer | `tests.engine.test_limits.Limits`, `tests.checker.test_verify.LimitTest` |
+| Running out of time, regions, comparisons or proof size gives exit 3 and no answer | `tests.engine.test_limits.Limits`, `tests.checker.test_verify.LimitTest`, `tests.test_cli_edges.OneRun` |
 | `--proof` does not overwrite an input file | `tests.test_cli.VerifiedAnswers.test_the_proof_never_replaces_an_input_file` |
 | Python 3.9 gets one clear line and not a syntax error | `tests.test_cli.OldPython` |
 | One command finds every test file | `tests.test_boundary.OneCommandRunsEverything` |
