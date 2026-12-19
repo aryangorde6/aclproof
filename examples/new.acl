@@ -1,0 +1,5 @@
+ip access-list extended WEB
+20 permit tcp 192.0.2.0 0.0.0.255 host 10.0.1.9 eq 443
+90 deny ip any any
+10 deny tcp host 192.0.2.117 host 10.0.1.9 eq 443
+30 permit tcp host 198.51.100.117 host 10.0.1.9 eq 443

@@ -1,0 +1,3 @@
+# Proofs contain the exact length and digest of the files they are about, so git
+# must not change line endings in the examples on any system.
+examples/** -text
