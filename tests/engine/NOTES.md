@@ -8,3 +8,4 @@
 - Scored each interior edge by the larger child count plus duplicated rules minus active rules with that boundary. Ties favor fewer duplicates, then the original axis and endpoint order. Charged each cut lookup under §4.5.
 - Compared all 50 rows on Python 3.14.4 against before.txt. Unanswered inputs fell from 157 to 0 of 905. Of 42 comparable maxima, 38 fell and all four 2,000-line rows held steady. Only the nested-sorted 400 median rose (13,580 to 14,008). Slowest call took 1.15 s.
 - Part 1 passed 58 tests on Python 3.14.4 and 3.10.20. Both produced the same 10,492-byte BranchOut proof with 146 leaves and both expected witnesses.
+- Applied §§4.1–4.3 and the interface to invocation types, lexical priority, sequence size, signs, aliases, clipping and packet multiplicity. Both public entry points now face the refusal cases. All 25 parser tests passed on both versions and detected all 26 in-memory edits tried in this group.
