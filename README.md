@@ -182,7 +182,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 
 **What it refuses:** standard, numbered and IPv6 lists, source ports, port names other than `www`, ICMP types, `established`, fragments, time ranges, object groups and a whole device configuration. To print a single list on a router, use `show running-config | section ^ip access-list extended WEB$` with your list's name.
 
-**Size:** up to 1 MiB and 4,096 lines per list, and 5 seconds of work per run, not counting the wait for an input to arrive. On my laptop (Intel i5-10210U, Python 3.14), `tools/benchmark.py` gets answers for 2,000-line lists in about 0.9 s and 4,000-line lists in about 1.8 s. Its lists are easy ones. A list of a couple of thousand rules that overlap heavily can need more than 20,000 regions, and then the result is `INDETERMINATE` with exit 3.
+**Size:** up to 1 MiB and 4,096 lines per list, and 5 seconds of work per run, not counting the wait for an input to arrive. On my laptop (Intel i5-10210U, Python 3.14), `tools/benchmark.py` gets answers for 2,000-line lists in about 0.9 s and 4,000-line lists in about 1.8 s. Its lists are easy ones. The number of regions depends on how the rules overlap more than on how many there are. Even a 24-line list can need more than 20,000 if every line has its own port and the networks lie inside each other. The result is then `INDETERMINATE` with exit 3.
 
 **What the tests cannot prove:**
 
