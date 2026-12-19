@@ -80,7 +80,7 @@ One command runs all of them, from the repository root:
 python3 -m unittest
 ```
 
-There are 217 tests, and they take about 20 seconds.
+There are 219 tests, and they take about 20 seconds.
 
 ## Try to break it
 
@@ -152,6 +152,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 | A valid proof altered in each field, record and length in turn is refused | `tests.checker.test_end_to_end.AlteredProofTest` |
 | The engine and the checker do not import each other | `tests.test_boundary.Independence` |
 | If the two read a file differently, there is no answer | `tests.test_cli.Disagreement` |
+| With any of 11 bugs planted in the engine, the program gives no answer instead of a wrong one. A bug planted in the checker is caught by a forged proof | `tests.test_planted_bugs.PlantedBugs` |
 | `verify` works without the engine | `tests.test_cli.SavedProof` |
 | Protocols other than TCP, UDP and ICMP are covered | `tests.engine.test_compare.Comparisons.test_only_other`, `tests.test_cli.SavedProof.test_leaving_out_the_other_protocols_is_rejected` |
 | The first and last address and port of a range are handled | `tests.checker.test_verify.FarEdgeTest`, `tests.engine.test_decide.Decide.test_packet_classes` |
@@ -167,7 +168,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 
 - **Refuse, don't guess.** A wrong "looks fine" is the worst thing this tool could say, so it refuses whatever it does not model and says where.
 - **Compare whole lists, not typed commands.** If you type a line that repeats an existing one under a new number, the router makes no change ([Cisco's description](https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/sec-vpn/b-security-vpn/m_sec-acl-seq-num.html)). So aclproof compares the lists as saved, and refuses repeated lines.
-- **Two programs, on purpose.** There are two parsers and two ways of finding the first match. That is duplicated work, but a mistake in one has to appear in the other too before it can reach you.
+- **Two programs, on purpose.** There are two parsers and two ways of finding the first match. That is duplicated work, but a mistake in one has to appear in the other too before it can reach you. The tests plant 11 bugs in the engine, one at a time, and each time the program refuses to answer.
 - **Read the ticket as a rule.** Inside the ticket, the new list must do what the ticket says. Everywhere else it must do what the old list did. A ticket is one line, written like a line of an access list.
 - **Count every protocol.** `permit ip` covers 256 protocols, not just TCP and UDP. The 253 besides TCP, UDP and ICMP are tracked as one group, and protocol 47 stands for them in the output.
 
