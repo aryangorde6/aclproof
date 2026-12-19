@@ -448,7 +448,6 @@ class FieldTest(CheckerTestCase):
                     f"UNSUPPORTED_KEYWORD acl:2:{column} unsupported keyword {token}",
                 )
 
-
     def test_every_unsupported_keyword(self):
         # The list in §4.3, then the six flags again with a sign.
         words = (
@@ -466,7 +465,6 @@ class FieldTest(CheckerTestCase):
                     f"permit tcp any any {text}\n".encode(),
                     f"UNSUPPORTED_KEYWORD acl:2:20 unsupported keyword {word}",
                 )
-
 
     def test_signs_that_do_not_make_a_flag(self):
         for text, expected in (
@@ -522,7 +520,6 @@ class PacketTest(CheckerTestCase):
         ):
             with self.subTest(packet=packet):
                 self.assert_packet_refused(packet, location)
-
 
     def test_blank_lines_around_the_packet(self):
         found = describe("decide", {"acl": ACL, "packet": b"\n \t\r\n" + PACKET + b"\n \n"})

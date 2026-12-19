@@ -179,7 +179,7 @@ Both halves must give the same first diagnostic, so these points are settled her
 4. Inside an ACL body only the prefix `ip access-list` is `MULTIPLE_ACLS`. `access-list 101 ...` and `ipv6 ...` there are `BAD_ACTION`.
 5. In protocol position, a "dotted token" is any token that contains a dot: `permit x.y any any` is `MISSING_PROTOCOL`.
 6. `SOURCE_PORT` needs a complete source. `permit tcp 10.0.0.1 eq 80 any` is `BAD_WILDCARD` at `eq`.
-7. A bare port or `www` after the destination, and an operator after `log`, are `EXTRA_TOKEN`.
+7. After the destination of an ip, tcp or udp rule, a bare port or `www` is `EXTRA_TOKEN`. After an ICMP destination it is `ICMP_QUALIFIER`, because a bare number there is an ICMP type. An operator after `log` is `EXTRA_TOKEN`.
 8. An unsupported keyword in a port operand slot is `UNSUPPORTED_KEYWORD`, ahead of `UNSUPPORTED_PORT`.
 9. A missing operand points one past the raw line content, so trailing spaces and tabs count.
 10. Blank lines before the header do not count toward the 4,096 body lines. Every line after the header does.
