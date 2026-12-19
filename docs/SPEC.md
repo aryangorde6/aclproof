@@ -69,7 +69,7 @@ Print one failure on standard error and no verdict on failure. Diagnostic shape 
 | Exit | Code | Trigger and detail |
 |---|---|---|
 | 2 | USAGE | Wrong operation or roles — `invalid operation or input roles` |
-| 2 | IO_ERROR | Read or write failure — `cannot read input` or `cannot write proof` |
+| 2 | IO_ERROR | Read or write failure — `cannot read input`, `cannot write proof` or `cannot write answer` |
 | 2 | INPUT_TOO_LARGE | First byte over the source limit — `input byte limit exceeded` |
 | 2 | TOO_MANY_LINES | Excess body line, column 1 — `body line limit exceeded` |
 | 2 | LINE_TOO_LONG | Byte 4,097 — `line byte limit exceeded` |

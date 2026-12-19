@@ -69,7 +69,7 @@ On Windows, type `python` where this page says `python3`.
 |---|---|
 | 0 | `EXACT`, `UNCHANGED`, or the decision for one packet |
 | 1 | `MISSING`, `UNEXPECTED` or `CHANGED` |
-| 2 | An input was refused. The message gives the file, line and byte column |
+| 2 | An input was refused, or something could not be read or written. The message gives the file, line and byte column |
 | 3 | No verified answer: the proof failed, or a size or time limit was reached |
 
 ## Run the tests
@@ -80,7 +80,7 @@ One command runs all of them, from the repository root:
 python3 -m unittest
 ```
 
-There are 219 tests, and they take about 20 seconds.
+There are 229 tests, and they take about 20 seconds.
 
 ## Try to break it
 
@@ -114,7 +114,7 @@ $ python3 -m aclproof verify check examples/old.acl examples/new.acl examples/ti
 CHECK_FAILED proof:33:1 verification failed witness
 ```
 
-To try your own forgery, save an honest proof with `--proof my.proof`, change it in a text editor and run `verify` on it.
+To try your own forgery, save an honest proof with `--proof my.proof`, change it in a text editor and run `verify` on it. A few edits still leave a valid proof of the same answer, such as making the same two cuts in the other order.
 
 ## How it works
 
@@ -150,6 +150,8 @@ A test fails if a name in this table stops existing, or if a command on this pag
 | Numbered lines run in number order, and unnumbered ones in file order | `tests.checker.test_describe.DescribeTest` |
 | Answers match a brute-force check of small random lists | `tests.engine.test_referee.Referee`, `tests.checker.test_end_to_end.HonestProofTest` |
 | A valid proof altered in each field, record and length in turn is refused | `tests.checker.test_end_to_end.AlteredProofTest` |
+| A proof altered at random never gives a different answer | `tests.test_agreement.AlteredProofs` |
+| The two parsers give the same answer on 4,000 files with one mistake each | `tests.test_agreement.SameReading` |
 | The engine and the checker do not import each other | `tests.test_boundary.Independence` |
 | If the two read a file differently, there is no answer | `tests.test_cli.Disagreement` |
 | With any of 11 bugs planted in the engine, the program gives no answer instead of a wrong one. A bug planted in the checker is caught by a forged proof | `tests.test_planted_bugs.PlantedBugs` |
@@ -158,6 +160,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 | The first and last address and port of a range are handled | `tests.checker.test_verify.FarEdgeTest`, `tests.engine.test_decide.Decide.test_packet_classes` |
 | Empty, malformed, huge and ambiguous files are refused at the exact byte | `tests.test_review_cases.FourKindsOfJudgeInput` |
 | An unexpected fault gives exit 3, with no answer and no traceback | `tests.test_cli.Faults`, `tests.engine.test_boundary.Boundary` |
+| If the answer cannot be written, the exit status is 2 and not a verdict | `tests.test_cli.BrokenOutput` |
 | Reaching a size or time limit gives exit 3 and no answer | `tests.engine.test_limits.Limits`, `tests.checker.test_verify.LimitTest` |
 | `--proof` does not overwrite an input file | `tests.test_cli.VerifiedAnswers.test_the_proof_never_replaces_an_input_file` |
 | Python 3.9 gets one clear line and not a syntax error | `tests.test_cli.OldPython` |
@@ -178,7 +181,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 
 **What it refuses:** standard, numbered and IPv6 lists, source ports, port names other than `www`, ICMP types, `established`, fragments, time ranges, object groups and a whole device configuration. To print a single list on a router, use `show running-config | section ^ip access-list extended WEB$` with your list's name.
 
-**Size:** up to 1 MiB and 4,096 lines per list, and 5 seconds per run. On my laptop (Intel i5-10210U, Python 3.14), `tools/benchmark.py` gets answers for 2,000-line lists in about 0.9 s and 4,000-line lists in about 1.8 s. Its lists are easy ones. A list of a couple of thousand rules that overlap heavily can need more than 20,000 regions, and then the result is `INDETERMINATE` with exit 3.
+**Size:** up to 1 MiB and 4,096 lines per list, and 5 seconds of work per run, not counting the wait for an input to arrive. On my laptop (Intel i5-10210U, Python 3.14), `tools/benchmark.py` gets answers for 2,000-line lists in about 0.9 s and 4,000-line lists in about 1.8 s. Its lists are easy ones. A list of a couple of thousand rules that overlap heavily can need more than 20,000 regions, and then the result is `INDETERMINATE` with exit 3.
 
 **What the tests cannot prove:**
 
