@@ -145,21 +145,23 @@ class SameCountWrongPackets(Files):
         self.assertTrue(result.stderr.startswith(b"CHECK_FAILED proof:"))
 
 
-class RulesThatAllCross(Files):
-    """A third of the lines name only a source, a third a destination, a third a port."""
+class Blocklist(Files):
+    """20 blocked sources, 20 blocked destinations, 20 blocked ports, then permit the rest."""
 
-    def test_63_lines_can_need_too_many_regions(self):
-        # 21 separate hosts or ports cut an axis into 43 parts. The two lists differ in
-        # one port, so almost every combination of those parts has to be a region of its own.
-        lines = []
-        for i in range(1, 42, 2):
-            lines += [f"permit tcp host 10.0.0.{i} any", f"permit tcp any host 10.0.1.{i}",
-                      f"permit tcp any any eq {1000 + i}"]
-        changed = [*lines[:-1], "permit tcp any any eq 9"]
-        old, new = (self.file(name, self.HEADER + "\n".join(body).encode())
-                    for name, body in (("old", lines), ("new", changed)))
+    def test_61_lines_need_too_many_regions(self):
+        # 20 separate values cut an axis into 41 parts. Outside the blocked sources and
+        # destinations, every gap between them has to be divided again by the ports.
+        hosts = range(1, 41, 2)
+        old = [f"deny ip host 198.51.100.{i} any" for i in hosts]
+        old += [f"deny ip any host 10.0.0.{i}" for i in hosts]
+        old += [f"deny tcp any any eq {1000 + i}" for i in hosts]
+        old.append("permit ip any any")
+        self.assertEqual(len(old), 61)
+        new = ["deny tcp host 203.0.113.9 any eq 22", *old]
+        old, new = (self.file(name, self.HEADER + "\n".join(lines).encode())
+                    for name, lines in (("old", old), ("new", new)))
         result = run_cli("diff", old, new)
-        self.assertEqual((len(lines), result.returncode, result.stdout), (63, 3, b""))
+        self.assertEqual((result.returncode, result.stdout), (3, b""))
         self.assertEqual(result.stderr, b"INDETERMINATE request:1:1 limit leaves exceeded\n")
 
 

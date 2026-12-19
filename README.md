@@ -164,6 +164,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 | An unexpected fault gives exit 3, with no answer and no traceback | `tests.test_cli.Faults`, `tests.engine.test_boundary.Boundary` |
 | If the answer cannot be written, the exit status is 2 and not a verdict | `tests.test_cli.BrokenOutput` |
 | Running out of time, regions, comparisons or proof size gives exit 3 and no answer | `tests.engine.test_limits.Limits`, `tests.checker.test_verify.LimitTest`, `tests.test_cli_edges.OneRun` |
+| A 61-line blocklist needs too many regions, and the program says so | `tests.test_review_cases.Blocklist` |
 | `--proof` does not overwrite an input file | `tests.test_cli.VerifiedAnswers.test_the_proof_never_replaces_an_input_file` |
 | Python 3.9 gets one clear line and not a syntax error | `tests.test_cli.OldPython` |
 | One command finds every test file | `tests.test_boundary.OneCommandRunsEverything` |
@@ -183,7 +184,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 
 **What it refuses:** standard, numbered and IPv6 lists, source ports, port names other than `www`, ICMP types, `established`, fragments, time ranges, object groups and a whole device configuration. To print a single list on a router, use `show running-config | section ^ip access-list extended WEB$` with your list's name.
 
-**Size:** up to 1 MiB and 4,096 lines per list, and 5 seconds of work per run, not counting the wait for an input to arrive. On my laptop (Intel i5-10210U, Python 3.14), `tools/benchmark.py` gets answers for 2,000-line lists in about 0.9 s and 4,000-line lists in about 1.8 s. Its lists are easy ones. The number of regions depends on how the rules cross more than on how many there are. The hard case is a list where some lines name only a source, some only a destination and some only a port, because every combination can matter. With a third of each, 63 lines can need more than the limit of 20,000. The result is then `INDETERMINATE` with exit 3.
+**Size:** up to 1 MiB and 4,096 lines per list, and 5 seconds of work per run, not counting the wait for an input to arrive. On my laptop (Intel i5-10210U, Python 3.14), `tools/benchmark.py` gets answers for 2,000-line lists in about 0.9 s and 4,000-line lists in about 1.8 s. Its lists are easy ones. The number of regions depends on how the rules cross more than on how many there are. The hardest lists are blocklists, because blocked sources, destinations and ports multiply: 20 of each and a `permit ip any any`, 61 lines in all, need more than the limit of 20,000. The result is then `INDETERMINATE` with exit 3. Of the office-style lists I made up, all of up to 400 lines got an answer and some of 600 lines did not.
 
 **What the tests cannot prove:**
 
