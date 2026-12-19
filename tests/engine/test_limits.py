@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from aclproof.engine import Diagnostic, describe, run
 from aclproof.engine import budget
+from aclproof.engine.parser import Policy
 from aclproof.engine.proof import Proof
 from aclproof.engine.regions import Index
 
@@ -135,9 +136,52 @@ class Limits(unittest.TestCase):
         proof = Proof(state)
         with patch.object(budget, "MAX_BYTES", 1):
             with patch("aclproof.engine.diagnostics.monotonic", return_value=10):
+                # §4.5 prefers time even if it expires between the record
+                # check and the attempt to allocate leaf 20,001.
+                self.limit("time", state.grow, 1)
                 self.limit("time", proof.emit, "split", "src", 1)
             with patch("aclproof.engine.diagnostics.monotonic", return_value=9):
                 self.limit("proof_bytes", proof.emit, "split", "src", 1)
+
+    def test_expired_before_empty_source(self):
+        # An empty stream never enters the physical line loop.
+        for call in (describe, run):
+            with self.subTest(call=call.__name__):
+                self.limit("time", call, "decide", {"acl": b"", "packet": POINT}, deadline=0)
+
+    def test_default_deadline_allows_four_and_a_half_seconds(self):
+        data = {"acl": HEADER + b"deny ip any any", "packet": b"47 0.0.0.0 0.0.0.0"}
+        start = iter([10])
+        # The §4.5 deadline is 15. Protocol 47 hits the explicit IP deny.
+        with patch("aclproof.engine.diagnostics.monotonic", new=lambda: next(start, 14.5)):
+            proof = run("decide", data)
+        self.assertEqual(json.loads(proof.splitlines()[-2]), ["summary", "DENY", None, 0, 0, 0])
+
+    def test_expired_before_release(self):
+        data = {"acl": HEADER + b"deny ip any any", "packet": b"47 0.0.0.0 0.0.0.0"}
+        description, emit = Policy.description, Proof.emit
+
+        def finish_description(policy):
+            nonlocal now
+            result = description(policy)
+            now = 10
+            return result
+
+        def finish_record(proof, *fields):
+            nonlocal now
+            emit(proof, *fields)
+            if fields == ("end",):
+                now = 10
+
+        # Move the clock only after construction, independently of how
+        # many time checks a particular parse or proof requires.
+        with patch("aclproof.engine.diagnostics.monotonic", new=lambda: now):
+            now = 9
+            with patch.object(Policy, "description", finish_description):
+                self.limit("time", describe, "decide", data, deadline=10)
+            now = 9
+            with patch.object(Proof, "emit", finish_record):
+                self.limit("time", run, "decide", data, deadline=10)
 
     def test_time_passes_during_blank_lines(self):
         data = {"old": b"\n" * 100 + b"bad", "new": HEADER}

@@ -2,14 +2,21 @@
 
 import random
 import unittest
+from typing import get_type_hints
 from unittest.mock import patch
 
 from aclproof.engine import Diagnostic, describe, run
+from aclproof.engine.diagnostics import public_call
 
 from .test_decide import HEADER, POINT
 
 
 class Boundary(unittest.TestCase):
+    def test_public_decorator_annotations_resolve(self):
+        # A missing type name breaks import on Python 3.10–3.13. Force
+        # the same lookup on versions that defer evaluating annotations.
+        get_type_hints(public_call)
+
     def test_unexpected_faults_do_not_escape(self):
         inputs = {"acl": HEADER + b"permit ip any any", "packet": POINT}
         for func in (describe, run):
