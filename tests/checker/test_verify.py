@@ -243,6 +243,9 @@ class DecideTest(VerifyTestCase):
 
     def test_missing_final_newline_is_format(self):
         self.rejects(encode(self.records())[:-1], 6, "format")
+        # Nor may anything stand in its place.
+        self.rejects(encode(self.records())[:-1] + b" ", 6, "format")
+        self.rejects(encode(self.records())[:-1] + b"\r", 6, "format")
 
     def test_truncation_and_trailing_records_are_coverage(self):
         self.rejects(b"", 1, "coverage")

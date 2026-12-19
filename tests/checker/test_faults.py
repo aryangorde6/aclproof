@@ -87,6 +87,9 @@ class DeadlineTest(CheckerTestCase):
         # release.
         reads = self.assert_every_clock_read_can_stop(describe, "diff", CHANGE)
         self.assertEqual(reads, 6)
+        # A last line without a line feed is timed like any other.
+        cut = {role: text[:-1] for role, text in CHANGE.items()}
+        self.assertEqual(self.assert_every_clock_read_can_stop(describe, "diff", cut), 6)
 
     def test_verify(self):
         # One read before the inputs, four lines, one before the proof, one for
@@ -135,6 +138,11 @@ class DeadlineTest(CheckerTestCase):
         ):
             self.assertIn("limit time exceeded", str(self.refusal(call)))
 
+    def test_limits_of_the_contract(self):
+        self.assertEqual(budget.MAX_PROOF_BYTES, 4_194_304)
+        self.assertEqual(budget.MAX_LEAVES, 20_000)
+        self.assertEqual(budget.MAX_COMPARISONS, 8_000_000)
+
     def test_default_deadline_is_five_seconds_from_the_start(self):
         with mock.patch.object(budget.time, "monotonic", return_value=100.0):
             self.assertEqual(budget.Budget(None).deadline, 105.0)
@@ -158,6 +166,7 @@ class MisuseTest(CheckerTestCase):
         self.assert_usage(describe, None, CHANGE)
         self.assert_usage(describe, ["diff"], CHANGE)
         self.assert_usage(describe, "diff", [ACL, ACL])
+        self.assert_usage(describe, "diff", ["old", "new"])
 
     def test_invocation_is_checked_before_the_inputs(self):
         self.assert_usage(verify, "diff", {"old": b"", "new": b""}, None)
