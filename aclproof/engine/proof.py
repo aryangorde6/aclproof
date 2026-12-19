@@ -6,7 +6,7 @@ import json
 from . import budget as limits
 from .budget import Budget
 from .comparison import compare
-from .diagnostics import check_time, deadline_for, expire
+from .diagnostics import check_time, deadline_for, expire, public_call
 from .parser import Request, parse
 from .point import decide
 
@@ -41,6 +41,7 @@ class Proof:
         return body
 
 
+@public_call
 def run(operation: str, inputs: dict[str, bytes], *, deadline: float | None = None) -> bytes:
     """Produce a certificate bound to the original role-labelled input bytes."""
     end = deadline_for(deadline)

@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from .diagnostics import Diagnostic, check_time, deadline_for
+from .diagnostics import Diagnostic, check_time, deadline_for, public_call
 from .grammar import (
     ACTIONS, INVALID_PACKET, INVALID_TICKET, Packet, Rule, Warning, decimal,
     decision, packet,
@@ -169,6 +169,7 @@ def parse(operation: str, inputs: dict[str, bytes], deadline: float) -> Request:
     return Request(old, new, ticket, warnings)
 
 
+@public_call
 def describe(operation: str, inputs: dict[str, bytes], *, deadline: float | None = None) -> tuple:
     """Return plain tuples in source role order, with rules in evaluation order."""
     end = deadline_for(deadline)
