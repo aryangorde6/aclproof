@@ -446,6 +446,15 @@ class ChosenReadingTest(CheckerTestCase):
             b"permit icmp any any (5 matches)\n", f"SHOW_OUTPUT acl:2:21 {DISPLAY}"
         )
 
+    def test_number_or_alias_after_an_icmp_destination_is_a_qualifier(self):
+        # An ICMP type is a bare number, so it is never taken for a stray port.
+        for token in ("8", "65535", "www"):
+            rule = f"permit icmp any any {token}\n".encode()
+            detail = f"unsupported ICMP qualifier {token}"
+            with self.subTest(token=token):
+                self.assert_body_refused(rule, f"ICMP_QUALIFIER acl:2:21 {detail}")
+                self.assert_ticket_refused(rule, f"ICMP_QUALIFIER ticket:1:21 {detail}")
+
     def test_prompt_must_end_the_first_token(self):
         self.assert_acl_refused(b"R1#show run\n", f"BAD_HEADER acl:1:1 {BAD_HEADER}")
 
