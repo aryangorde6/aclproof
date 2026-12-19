@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 
+from aclproof import checker, engine
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -90,15 +92,33 @@ class SameCountWrongPackets(Files):
         result = run_cli("check", self.old, self.new, self.ticket)
         self.assertEqual((result.returncode, result.stderr), (1, b""))
         self.assertEqual(
-            result.stdout.decode().splitlines()[:3],
+            result.stdout.decode().splitlines()[:5],
             [
                 "MISSING+UNEXPECTED: part of the ticket was not done, and traffic outside it changed",
-                "MISSING: tcp 192.0.2.117 -> 10.0.1.9 port 443: the ticket says permit, "
-                "but it is denied by new line 4 (sequence 10)",
-                "UNEXPECTED: tcp 198.51.100.117 -> 10.0.1.9 port 443: not in the ticket, "
-                "was denied by old line 2 (sequence 90), now permitted by new line 5 (sequence 30)",
+                "MISSING: tcp 192.0.2.117 -> 10.0.1.9 port 443",
+                "  the ticket says permit, but it is denied by new line 4 (sequence 10)",
+                "UNEXPECTED: tcp 198.51.100.117 -> 10.0.1.9 port 443",
+                "  not in the ticket: was denied by old line 2 (sequence 90), "
+                "now permitted by new line 5 (sequence 30)",
             ],
         )
+
+    def test_the_wrong_list_permits_256_addresses(self):
+        # Only these two networks appear in a line that permits port 443. The
+        # list permits 255 of the 256 in the first and one in the second.
+        with open(self.new, "rb") as f:
+            acl = f.read()
+        permitted = []
+        for network in ("192.0.2", "198.51.100"):
+            for last in range(256):
+                packet = f"tcp {network}.{last} 10.0.1.9 443".encode()
+                inputs = {"acl": acl, "packet": packet}
+                verdict = checker.verify("decide", inputs, engine.run("decide", inputs)).verdict
+                if verdict == "PERMIT":
+                    permitted.append(f"{network}.{last}")
+        self.assertEqual(len(permitted), 256)
+        self.assertNotIn("192.0.2.117", permitted)
+        self.assertIn("198.51.100.117", permitted)
 
     def test_the_corrected_list_is_exact(self):
         fixed = self.file("fixed", self.HEADER + (

@@ -210,25 +210,25 @@ def report(result) -> list:
         ]
     lines = [f"{result.verdict}: {HEADLINES[result.verdict]}"]
     for witness in result.witnesses:
-        lines.append(_explain(witness))
+        lines += _explain(witness)
     if result.already_satisfied:
         lines.append("note: the old list already did what the ticket asks")
     lines.append(f"checked independently: {result.leaf_count} regions")
     return lines
 
 
-def _explain(witness: tuple) -> str:
-    """One packet that shows the finding, with the lines that decide it."""
+def _explain(witness: tuple) -> list:
+    """One packet that shows the finding, then the lines that decide it."""
     (category, protocol, src, dst, port, old_line, old_seq, old_action,
      expected, new_line, new_seq, new_action) = witness
-    packet = _packet(protocol, src, dst, port)
+    finding = f"{category}: {_packet(protocol, src, dst, port)}"
     old = f"{PAST[old_action]} by {_winner(old_line, old_seq, 'old ')}"
     new = f"{PAST[new_action]} by {_winner(new_line, new_seq, 'new ')}"
     if category == "MISSING":
-        return f"MISSING: {packet}: the ticket says {expected}, but it is {new}"
+        return [finding, f"  the ticket says {expected}, but it is {new}"]
     if category == "UNEXPECTED":
-        return f"UNEXPECTED: {packet}: not in the ticket, was {old}, now {new}"
-    return f"{category}: {packet}: was {old}, now {new}"
+        return [finding, f"  not in the ticket: was {old}, now {new}"]
+    return [finding, f"  was {old}, now {new}"]
 
 
 def _winner(line: int, seq, side: str = "") -> str:

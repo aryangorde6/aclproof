@@ -258,10 +258,10 @@ class VerifiedAnswers(CommandLine):
             out.decode().splitlines(),
             [
                 "MISSING+UNEXPECTED: part of the ticket was not done, and traffic outside it changed",
-                "MISSING: tcp 192.0.2.117 -> 10.0.1.9 port 443: the ticket says permit, "
-                "but it is denied by new line 4 (sequence 10)",
-                "UNEXPECTED: protocol 47 198.51.100.117 -> 10.0.1.9: not in the ticket, "
-                "was denied by the old implicit deny (no line matched), "
+                "MISSING: tcp 192.0.2.117 -> 10.0.1.9 port 443",
+                "  the ticket says permit, but it is denied by new line 4 (sequence 10)",
+                "UNEXPECTED: protocol 47 198.51.100.117 -> 10.0.1.9",
+                "  not in the ticket: was denied by the old implicit deny (no line matched), "
                 "now permitted by new line 5 (sequence 30)",
                 "checked independently: 12 regions",
             ],
@@ -344,8 +344,8 @@ class SavedProof(CommandLine):
             out.decode().splitlines(),
             [
                 "UNEXPECTED: traffic outside the ticket changed",
-                "UNEXPECTED: udp 0.0.0.0 -> 0.0.0.0 port 0: not in the ticket, "
-                "was denied by old line 2, now permitted by new line 2",
+                "UNEXPECTED: udp 0.0.0.0 -> 0.0.0.0 port 0",
+                "  not in the ticket: was denied by old line 2, now permitted by new line 2",
                 "checked independently: 4 regions",
             ],
         )
