@@ -34,17 +34,20 @@ def decision(r):
 
 def damaged(r, text):
     """The same line with one token added, replaced, removed or cut short."""
-    tokens = text.split()
-    at = r.randrange(len(tokens))
-    change = r.randrange(4)
-    if change == 0:
-        tokens.insert(at, r.choice(TOKENS))
-    elif change == 1:
-        tokens[at] = r.choice(TOKENS)
-    elif change == 2:
-        del tokens[at]
-    else:
-        tokens[at] = tokens[at][:-1]
+    before = text.split()
+    tokens = list(before)
+    while tokens == before:  # the new token can be the old one
+        tokens = list(before)
+        at = r.randrange(len(tokens))
+        change = r.randrange(4)
+        if change == 0:
+            tokens.insert(at, r.choice(TOKENS))
+        elif change == 1:
+            tokens[at] = r.choice(TOKENS)
+        elif change == 2:
+            del tokens[at]
+        else:
+            tokens[at] = tokens[at][:-1]
     return r.choice([" ", " ", "  ", "\t"]).join(tokens)
 
 
@@ -60,18 +63,18 @@ def reading(package, operation, inputs):
 
 
 class SameReading(unittest.TestCase):
-    def test_both_parsers_agree_on_4000_files_with_one_mistake(self):
+    def test_both_parsers_agree_on_4000_files_with_one_damaged_line(self):
         r = random.Random(20261219)
         refused = set()
         for number in range(4000):
             rows = [decision(r) for _ in range(r.randrange(1, 5))]
-            at = r.randrange(len(rows))
-            rows[at] = damaged(r, rows[at])
             packet = "tcp 10.0.0.1 10.0.0.2 80"
-            inputs = {
-                "acl": policy(rows, r.choice(ENDINGS)),
-                "packet": (damaged(r, packet) if r.random() < 0.2 else packet).encode("ascii"),
-            }
+            if r.random() < 0.2:
+                packet = damaged(r, packet)
+            else:
+                at = r.randrange(len(rows))
+                rows[at] = damaged(r, rows[at])
+            inputs = {"acl": policy(rows, r.choice(ENDINGS)), "packet": packet.encode("ascii")}
             ours = reading(checker, "decide", inputs)
             self.assertEqual(reading(engine, "decide", inputs), ours, f"input {number}: {inputs}")
             if isinstance(ours[0], str):
@@ -82,6 +85,12 @@ class SameReading(unittest.TestCase):
 
 class AlteredProofs(unittest.TestCase):
     def alter(self, r, proof):
+        altered = proof
+        while altered == proof:  # two equal records can trade places
+            altered = self.alter_once(r, proof)
+        return altered
+
+    def alter_once(self, r, proof):
         rows = proof.splitlines(keepends=True)
         at, other = r.randrange(len(rows)), r.randrange(len(rows))
         change = r.randrange(6)
@@ -118,8 +127,6 @@ class AlteredProofs(unittest.TestCase):
         refused = 0
         for _ in range(20):
             altered = self.alter(r, proof)
-            if altered == proof:
-                continue
             try:
                 result = checker.verify(operation, inputs, altered)
             except checker.Diagnostic as refusal:
@@ -146,8 +153,15 @@ class AlteredProofs(unittest.TestCase):
             honest, count = self.check_altered(r, "check", inputs)
             verdicts.add(honest.verdict)
             refused += count
-        self.assertEqual(verdicts, {"EXACT", "MISSING", "UNEXPECTED", "MISSING+UNEXPECTED"})
-        self.assertGreater(refused, 900)
+            del inputs["ticket"]
+            honest, count = self.check_altered(r, "diff", inputs)
+            verdicts.add(honest.verdict)
+            refused += count
+        self.assertEqual(
+            verdicts,
+            {"EXACT", "MISSING", "UNEXPECTED", "MISSING+UNEXPECTED", "UNCHANGED", "CHANGED"},
+        )
+        self.assertGreater(refused, 1900)
 
     def test_an_altered_decision_proof_never_changes_the_answer(self):
         r = random.Random(20261222)
@@ -163,6 +177,42 @@ class AlteredProofs(unittest.TestCase):
                 continue
             refused += self.check_altered(r, "decide", inputs)[1]
         self.assertGreater(refused, 900)
+
+
+class LongServiceLists(unittest.TestCase):
+    """Lists of 100 lines with many ports, through both halves."""
+
+    TICKET = "permit tcp any host 10.9.9.9 eq 5000"
+
+    def assert_found(self, rows):
+        """The right change is EXACT. With the wrong port, both ports are named."""
+        for added, verdict, ports in (
+            (self.TICKET, "EXACT", []),
+            (self.TICKET.replace("5000", "5001"), "MISSING+UNEXPECTED", [5000, 5001]),
+        ):
+            inputs = {
+                "old": policy(rows),
+                "new": policy([added, *rows]),
+                "ticket": self.TICKET.encode("ascii"),
+            }
+            result = checker.verify("check", inputs, engine.run("check", inputs))
+            self.assertEqual(result.verdict, verdict)
+            self.assertEqual([witness[4] for witness in result.witnesses], ports)
+            # Cutting every address before any port needs thousands of regions here.
+            self.assertLess(result.leaf_count, 1000)
+
+    def test_a_different_port_on_each_line(self):
+        clients = [f"permit tcp host 10.0.0.{i} any eq {1000 + i}" for i in range(50)]
+        servers = [f"permit tcp any host 10.0.1.{i} eq {2000 + i}" for i in range(50)]
+        self.assert_found(clients + servers)
+
+    def test_50_ports_shared_by_100_servers(self):
+        self.assert_found(
+            [
+                f"permit tcp 10.0.{i % 7}.0 0.0.0.255 host 10.1.0.{i} eq {1000 + i % 50}"
+                for i in range(100)
+            ]
+        )
 
 
 if __name__ == "__main__":

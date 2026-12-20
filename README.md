@@ -80,7 +80,7 @@ One command runs all of them, from the repository root:
 python3 -m unittest
 ```
 
-There are 336 tests, and they take about half a minute.
+There are 346 tests, and they take about half a minute.
 
 ## Try to break it
 
@@ -151,14 +151,14 @@ A test fails if a name in this table stops existing, or if a command on this pag
 | The wrong list above permits 256 addresses, and both mistakes are found | `tests.test_review_cases.SameCountWrongPackets` |
 | Numbered lines run in number order, and unnumbered ones in file order | `tests.test_review_cases.OrderOfTheLines`, `tests.checker.test_describe.DescribeTest` |
 | Answers match a brute-force check of small random lists | `tests.engine.test_referee.Referee`, `tests.checker.test_end_to_end.HonestProofTest`, `tests.hostile.test_changes.Changes.test_seeded_check_against_first_match` |
-| A valid proof altered in each field, record and length in turn is refused | `tests.checker.test_end_to_end.AlteredProofTest` |
+| A valid proof of each of the three operations, altered in each field, record and length in turn, is refused | `tests.checker.test_end_to_end.AlteredProofTest`, `tests.checker.test_end_to_end.AlteredDiffProofTest`, `tests.checker.test_end_to_end.AlteredDecideProofTest` |
 | A proof altered at random never gives a different answer | `tests.test_agreement.AlteredProofs` |
-| The two parsers give the same answer on 4,000 files with one mistake each | `tests.test_agreement.SameReading` |
+| The two parsers give the same answer on 4,000 inputs with one damaged line each | `tests.test_agreement.SameReading` |
 | The engine and the checker do not import each other | `tests.test_boundary.Independence` |
 | If the two read a file differently, there is no answer | `tests.test_cli.Disagreement` |
 | With any of 12 bugs planted in the engine, the program gives no answer instead of a wrong one. A bug planted in the checker is caught by a forged proof | `tests.test_planted_bugs.PlantedBugs` |
 | `verify` works on a copy with the engine deleted | `tests.test_cli.SavedProof` |
-| Lists with a different port on each of 100 lines, or 50 ports shared by 100 servers, get an answer | `tests.engine.test_services` |
+| Lists with a different port on each of 100 lines, or 50 ports shared by 100 servers, get an answer | `tests.test_agreement.LongServiceLists`, `tests.engine.test_services` |
 | Protocols other than TCP, UDP and ICMP are covered | `tests.engine.test_compare.Comparisons.test_only_other`, `tests.test_cli.SavedProof.test_leaving_out_the_other_protocols_is_rejected` |
 | The first and last address and port of a range are handled | `tests.checker.test_verify.FarEdgeTest`, `tests.engine.test_decide.Decide.test_packet_classes`, `tests.engine.test_decide.Decide.test_implicit_deny_and_address_edges` |
 | Empty, malformed, huge and ambiguous files are refused at the exact byte | `tests.test_review_cases.FourKindsOfJudgeInput`, `tests.hostile.test_inputs.Inputs` |
