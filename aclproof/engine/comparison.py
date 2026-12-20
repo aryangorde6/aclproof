@@ -85,6 +85,11 @@ def compare(request: Request, budget: Budget,
             emit: Callable[..., None]) -> tuple[str, bool | None, tuple[tuple, ...]]:
     budget.grow(4)
     indexes = [Index(request.first.rules, budget), Index(request.second.rules, budget)]
+    # Let the list varying on fewer axes split first. For example, servers
+    # on one port can isolate it before source/port pairs split by source.
+    new_first = indexes[1].varying_axes() < indexes[0].varying_axes()
+    if new_first:
+        indexes.reverse()
     if request.ticket is not None:
         indexes.append(Index((request.ticket,), budget))
     findings = Findings(request.ticket)
@@ -106,6 +111,8 @@ def compare(request: Request, budget: Budget,
                 winners.append(result)
             else:
                 old, new = winners[:2]
+                if new_first:
+                    old, new = new, old
                 # In the one-rule ticket index only implicit deny has line 0.
                 inside = None if request.ticket is None else winners[2][0] != 0
                 emit("leaf", *old, *new, inside)

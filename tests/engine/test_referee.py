@@ -191,6 +191,27 @@ class Referee(unittest.TestCase):
         for i in range(100):
             self.check_pair(i, policy(rng), policy(rng), entry(rng))
 
+    def test_independent_sources_and_servers(self):
+        rng = random.Random(605425)
+
+        def single(value):
+            return range(value, value + 1)
+
+        for i in range(50):
+            # Draw the two policies separately. Each source has its own
+            # port choice, while the servers share a port that may overlap.
+            sources = [Entry(rng.choice(("permit", "deny")), "tcp",
+                             single(src), range(8), single(rng.randrange(4)))
+                       for src in rng.sample(range(8), 5)]
+            port = single(rng.randrange(4))
+            servers = [Entry(rng.choice(("permit", "deny")), "tcp",
+                             range(8), single(dst), port)
+                       for dst in rng.sample(range(8), 5)]
+            left, right = numbered(rng, sources), numbered(rng, servers)
+            ticket = rng.choice(sources + servers)
+            self.check_pair((i, "sources first"), left, right, ticket)
+            self.check_pair((i, "servers first"), right, left, ticket)
+
     def test_nested_services(self):
         rng = random.Random(59027)
         for i in range(50):
