@@ -4,13 +4,17 @@
 
 Discipline: **Precision** (Code Olympics Winter Championship 2026). Python 3.10 or newer, standard library only, nothing to install, no network.
 
-aclproof compares a firewall's old access list, its new one and a one-line ticket. If the change is wrong, it names a packet that shows it and the lines responsible. Behind every answer is a proof, and a second, separately written program checks that proof before anything is printed. Add `--proof FILE` to keep it.
+aclproof compares the old and new firewall rules with a one-line request (the ticket). If the change is wrong, it shows an example packet and the rules responsible.
+
+A second, independently written program checks the proof before aclproof prints the answer. Add `--proof FILE` to save the proof.
+
+**[Run the example](#run-it)**. The right number of addresses can reach the web server. But the firewall blocks one requested address and lets in one nobody asked for.
 
 ![Line 10 blocks a packet from 192.0.2.117, which the ticket allows. Line 30 lets in a packet from 198.51.100.117, which the ticket never requested.](docs/demo.gif)
 
 ## Would you approve this change?
 
-An access list is an ordered list of `permit` and `deny` lines. The first line that matches a packet decides it, and a packet that no line matches is denied. Numbered lines run in number order, wherever they sit in the file.
+An access list puts firewall rules in order. The first rule that matches a packet lets it through (`permit`) or blocks it (`deny`). If no rule matches, the firewall blocks it. Numbered lines run in number order, wherever they sit in the file.
 
 The old list denies everything. The ticket asks for 256 addresses, 192.0.2.0 to 192.0.2.255, to reach one web server:
 
@@ -52,13 +56,13 @@ checked independently: 10 regions
 
 ## Run it
 
+On Windows, use `python` wherever this page says `python3`. Expect `MISSING+UNEXPECTED` and exit status 1 for this example.
+
 ```
 git clone https://github.com/aryangorde6/aclproof.git
 cd aclproof
 python3 -m aclproof check examples/old.acl examples/new.acl examples/ticket.txt
 ```
-
-On Windows, type `python` where this page says `python3`.
 
 | Command | Question it answers |
 |---|---|
