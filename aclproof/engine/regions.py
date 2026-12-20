@@ -112,6 +112,11 @@ class Index:
         self.axes = [Axis([box[i] for box in self.boxes], budget.deadline)
                      for i in range(3)]
 
+    def varying_axes(self) -> int:
+        # One range plus a wildcard contribute at most four endpoints.
+        # More require different restricted ranges on the same axis.
+        return sum(len(axis.boundaries) > 4 for axis in self.axes)
+
     def resolve(self, root: str, box: Box, budget: Budget) -> Winner | Split:
         # Charge each indexed lookup, then the single winning candidate.
         budget.examine()

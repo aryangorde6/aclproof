@@ -95,6 +95,48 @@ class Services(unittest.TestCase):
 
 
 class ServiceCuts(unittest.TestCase):
+    def test_sources_against_servers_in_both_directions(self):
+        for n in (70, 100):
+            header = b"ip access-list extended A\n"
+            hosts = range(1, 2 * n, 2)
+            sources = header + b"".join(
+                f"permit tcp host 10.0.0.{i} any eq {i}\n".encode() for i in hosts)
+            servers = header + b"".join(
+                f"permit tcp any host 10.0.1.{i} eq 65535\n".encode() for i in hosts)
+            for old, new in ((sources, servers), (servers, sources)):
+                with self.subTest(lines=n, sources_first=old == sources):
+                    inputs = {"old": old, "new": new, "ticket": b"permit tcp any any\n"}
+                    proof = run("check", inputs)
+                    rows = [json.loads(line) for line in proof.splitlines()]
+                    # Both miss the first TCP packet. Outside TCP both
+                    # implicitly deny, so §4.5 gives no unexpected change.
+                    self.assertEqual(findings(rows), [
+                        ["MISSING", 6, 0, 0, 0, 0, None, "deny", "permit", 0, None, "deny"]])
+                    leaves = sum(row[0] == "leaf" for row in rows)
+                    self.assertEqual(rows[-2], ["summary", "MISSING", False, leaves, 0, 1])
+                    # Allow twice a port-first construction. Four roots,
+                    # one cut at 65535, four edges per source/port pair
+                    # below it and two edges per server above it.
+                    self.assertLessEqual(leaves, 2 * (4 + 1 + 4 * n + 2 * n))
+                    self.assertEqual(run("check", inputs), proof)
+
+    def test_shared_port_with_explicit_defaults(self):
+        hosts = range(1, 10, 2)
+        default = b"deny ip any any"
+        old = b"".join(f"permit tcp host 0.0.0.{i} any eq {i}\n".encode()
+                       for i in hosts) + default
+        new = b"".join(f"permit tcp any host 0.0.0.{i} eq 443\n".encode()
+                       for i in hosts) + default
+        rows = compare(old, new)
+        # The first server opens at source zero. The first source loses
+        # port 1 at destination zero. Both fallbacks are on line 7.
+        self.assertEqual(findings(rows), [
+            ["OPENED", 6, 0, 1, 443, 7, None, "deny", "deny", 2, None, "permit"],
+            ["CLOSED", 6, 1, 0, 1, 2, None, "permit", "permit", 7, None, "deny"],
+        ])
+        # Two cuts isolate port 443, then two per server and four per source.
+        self.assertLessEqual(rows[-2][3], 4 + 2 + 6 * 5)
+
     def test_port_bands_against_servers(self):
         # Ten nonadjacent servers give 21 destination intervals. Keep the
         # grid small and bound it directly instead of waiting for 20,001.
