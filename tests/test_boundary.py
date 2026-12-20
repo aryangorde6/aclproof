@@ -21,7 +21,7 @@ FORBIDDEN = {
 DYNAMIC_IMPORTS = {"__import__", "importlib", "runpy", "exec", "eval"}
 
 # The suite may grow but never shrink unnoticed. Raise this when tests are added.
-FEWEST_TESTS = 324
+FEWEST_TESTS = 327
 
 
 def dotted_name(path):

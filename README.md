@@ -80,7 +80,7 @@ One command runs all of them, from the repository root:
 python3 -m unittest
 ```
 
-There are 324 tests, and they take about half a minute.
+There are 327 tests, and they take about half a minute.
 
 ## Try to break it
 
