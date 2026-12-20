@@ -6,9 +6,9 @@ from unittest.mock import patch
 
 from aclproof.engine import Diagnostic, describe, run
 from aclproof.engine import budget
-from aclproof.engine.parser import Policy
+from aclproof.engine.parser import Policy, parse
 from aclproof.engine.proof import Proof
-from aclproof.engine.regions import Index
+from aclproof.engine.regions import Axis, Index, Prefix
 
 from .test_decide import HEADER, POINT
 
@@ -119,6 +119,26 @@ class Limits(unittest.TestCase):
         with patch.object(budget, "MAX_TESTS", 41):
             self.assertEqual(json.loads(run("diff", data).splitlines()[-2])[1], "UNCHANGED")
 
+    def test_ticket_replay_and_median_lookup_charged(self):
+        # §4.5 hand check. Both ACLs cost 2*(5+5+4+4) = 36. The ticket
+        # costs 5 on TCP and three selector misses. Replaying UDP examines
+        # old, new and the ticket once each, for 36+8+3 = 47 tests.
+        check = {"old": HEADER + b"deny ip any any", "new": HEADER + b"permit ip any any",
+                 "ticket": b"permit tcp any any"}
+        # Two active ports require one extra indexed lookup for the median.
+        # TCP root costs 5+1 edge+1 median. The split at 1 leaves port 0
+        # (10), a split at 2 (5+1), port 1 (10) and the rest (9). Other
+        # roots cost 3 selector misses plus 5+4+4, for 7+10+6+10+9+16 = 58.
+        diff = {"old": HEADER + b"deny tcp any any eq 0\ndeny tcp any any eq 1",
+                "new": HEADER + b"deny ip any any"}
+        for op, inputs, cost, verdict in (("check", check, 47, "UNEXPECTED"),
+                                          ("diff", diff, 58, "UNCHANGED")):
+            with self.subTest(operation=op):
+                with patch.object(budget, "MAX_TESTS", cost - 1):
+                    self.limit("comparisons", run, op, inputs)
+                with patch.object(budget, "MAX_TESTS", cost):
+                    self.assertEqual(json.loads(run(op, inputs).splitlines()[-2])[1], verdict)
+
     def test_production_constants_and_boundaries(self):
         self.assertEqual((budget.MAX_TESTS, budget.MAX_BYTES, budget.MAX_LEAVES),
                          (8000000, 4194304, 20000))
@@ -133,11 +153,13 @@ class Limits(unittest.TestCase):
     def test_simultaneous_caps(self):
         state = budget.Budget(10)
         state.leaves = 20000
+        state.tests = 8000000
         proof = Proof(state)
         with patch.object(budget, "MAX_BYTES", 1):
             with patch("aclproof.engine.diagnostics.monotonic", return_value=10):
-                # §4.5 prefers time even if it expires between the record
-                # check and the attempt to allocate leaf 20,001.
+                # §4.5 prefers time at comparison 8,000,001 and also if
+                # it expires between the record check and leaf 20,001.
+                self.limit("time", state.examine)
                 self.limit("time", state.grow, 1)
                 self.limit("time", proof.emit, "split", "src", 1)
             with patch("aclproof.engine.diagnostics.monotonic", return_value=9):
@@ -188,6 +210,39 @@ class Limits(unittest.TestCase):
         # The default deadline is 10+5. It must expire before the bad header.
         with patch("aclproof.engine.diagnostics.monotonic", side_effect=[10] * 20 + [15]):
             self.limit("time", describe, "diff", data)
+
+    def test_deadline_during_index_scans(self):
+        # §4.5 requires checks during scans. Make the deadline pass on
+        # the second item and detect any scan that advances past it.
+        def expiring(items):
+            nonlocal now
+            now = 9
+            yield items[0]
+            now = 10
+            yield items[1]
+            self.fail("index scan continued after expiry")
+
+        data = {"acl": HEADER + b"deny tcp any any eq 1\ndeny tcp any any eq 2",
+                "packet": POINT}
+        rules = parse("decide", data, float("inf")).first.rules
+        now = 9
+        with patch("aclproof.engine.diagnostics.monotonic", new=lambda: now):
+            self.limit("time", Index, expiring(rules), budget.Budget(10))
+            self.limit("time", Prefix, expiring([1, 2]), 10)
+
+            # The second pass builds masks from sorted endpoint keys.
+            now = 9
+            with patch("aclproof.engine.regions.sorted", create=True,
+                       new=lambda keys: expiring(sorted(keys))):
+                self.limit("time", Prefix, [1, 2], 10)
+
+            # With both prefixes ready, the boundary scan still needs
+            # its own deadline check.
+            starts = Prefix([1, 2], float("inf"))
+            ends = Prefix([2, 3], float("inf"))
+            now = 10
+            with patch("aclproof.engine.regions.Prefix", side_effect=[starts, ends]):
+                self.limit("time", Axis, [(1, 2), (2, 3)], 10)
 
     def test_time_passes_during_tree_construction(self):
         data = {"old": HEADER + b"deny ip any any", "new": HEADER + b"deny ip any any"}
