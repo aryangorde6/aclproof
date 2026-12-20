@@ -81,6 +81,7 @@ python3 -m unittest
 ```
 
 There are 349 tests, and they take under a minute.
+The suite passed on Ubuntu with Python 3.10, 3.14 and 3.15, and on Windows and macOS with Python 3.14.
 
 ## Try to break it
 
