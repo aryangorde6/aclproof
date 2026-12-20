@@ -50,13 +50,13 @@ def measure(size, folder):
             stream.write(text)
     command = [sys.executable, "-m", "aclproof", "check"]
     command += [os.path.join(folder, name) for name in texts]
-    seconds = []
+    seconds, answers = [], set()
     for _ in range(RUNS):
         start = time.perf_counter()
         result = subprocess.run(command, cwd=REPO_ROOT, capture_output=True, text=True)
         seconds.append(time.perf_counter() - start)
-    answer = (result.stdout or result.stderr).split(":")[0]
-    return statistics.median(seconds), max(seconds), answer
+        answers.add((result.stdout or result.stderr).split(":")[0])
+    return statistics.median(seconds), max(seconds), " or ".join(sorted(answers))
 
 
 def main():
