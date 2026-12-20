@@ -80,7 +80,7 @@ One command runs all of them, from the repository root:
 python3 -m unittest
 ```
 
-There are 346 tests, and they take about half a minute.
+There are 349 tests, and they take about half a minute.
 
 ## Try to break it
 
@@ -159,6 +159,7 @@ A test fails if a name in this table stops existing, or if a command on this pag
 | With any of 12 bugs planted in the engine, the program gives no answer instead of a wrong one. A bug planted in the checker is caught by a forged proof | `tests.test_planted_bugs.PlantedBugs` |
 | `verify` works on a copy with the engine deleted | `tests.test_cli.SavedProof` |
 | Lists with a different port on each of 100 lines, or 50 ports shared by 100 servers, get an answer | `tests.test_agreement.LongServiceLists`, `tests.engine.test_services` |
+| Two 70-line lists that are built differently get an answer, whichever of them is the old one | `tests.engine.test_services.ServiceCuts.test_sources_against_servers_in_both_directions` |
 | Protocols other than TCP, UDP and ICMP are covered | `tests.engine.test_compare.Comparisons.test_only_other`, `tests.test_cli.SavedProof.test_leaving_out_the_other_protocols_is_rejected` |
 | The first and last address and port of a range are handled | `tests.checker.test_verify.FarEdgeTest`, `tests.engine.test_decide.Decide.test_packet_classes`, `tests.engine.test_decide.Decide.test_implicit_deny_and_address_edges` |
 | Empty, malformed, huge and ambiguous files are refused at the exact byte | `tests.test_review_cases.FourKindsOfJudgeInput`, `tests.hostile.test_inputs.Inputs` |

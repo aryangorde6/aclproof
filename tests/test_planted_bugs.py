@@ -108,7 +108,8 @@ ENGINE_BUGS = (
     ),
     Bug(
         "the last matching line wins",
-        "engine/regions.py", "(mask & -mask).bit_length()", "mask.bit_length()",
+        "engine/regions.py", "(active_mask & -active_mask).bit_length()",
+        "active_mask.bit_length()",
         "check",
         {"old": DENY_ALL, "new": DENY_ALL + TO_WEB, "ticket": TO_WEB},
         1, "MISSING: part of the ticket was not done\n"
