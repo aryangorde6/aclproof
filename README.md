@@ -6,6 +6,8 @@ Discipline: **Precision** (Code Olympics Winter Championship 2026). Python 3.10 
 
 aclproof compares a firewall's old access list, its new one and a one-line ticket. If the change is wrong, it names a packet that shows it and the lines responsible. Behind every answer is a proof, and a second, separately written program checks that proof before anything is printed. Add `--proof FILE` to keep it.
 
+![Line 10 blocks a packet from 192.0.2.117, which the ticket allows. Line 30 lets in a packet from 198.51.100.117, which the ticket never requested.](docs/demo.gif)
+
 ## Would you approve this change?
 
 An access list is an ordered list of `permit` and `deny` lines. The first line that matches a packet decides it, and a packet that no line matches is denied. Numbered lines run in number order, wherever they sit in the file.
