@@ -181,6 +181,35 @@ A test fails if a name in this table stops existing, or if a command on this pag
 - **Read the ticket as a rule.** Inside the ticket, the new list must do what the ticket says. Everywhere else it must do what the old list did. A ticket is one line, written like a line of an access list.
 - **Count every protocol.** `permit ip` covers 256 protocols, not just TCP and UDP. The 253 besides TCP, UDP and ICMP are tracked as one group, and protocol 47 stands for them in the output.
 
+## How I used AI tools
+
+I ran this project alone, and AI tools wrote the code under my direction. I ran the build the way aclproof itself works: nothing counts until something independent has checked it.
+
+**What I decided**
+
+- **The idea.** I picked it from three that AI tools suggested, and kept it to one question: does this change do only what one ticket asks?
+- **The discipline.** I entered Precision, and approved a design that refuses unclear input instead of guessing.
+- **Two separate halves.** I had different tools write the engine and the checker in separate sessions, so that one could catch the other's mistakes.
+- **Fresh reviewers.** I had each half audited, and the whole project judged, by chats that had not worked on it.
+
+**Who wrote what, and who checked it**
+
+| Part | Written by | Checked by |
+|---|---|---|
+| Engine | Codex, without seeing the checker | The checker on every run, and a separate Codex audit |
+| Checker | Claude Code, without reading the engine | A separate Codex audit |
+| Command line, README, other tests | Claude Code | A fresh Codex chat, as a judge |
+| `tests/hostile/` | Codex, from the contract alone | Run against the finished program |
+| Spec | Mostly GPT-6.3 Astra | Claude Code, against Cisco's documentation |
+
+**What the checking caught**
+
+- ChatGPT wrote 100 test cases from the spec. 99 matched the program, and the other one showed a gap in the spec, now settled as ruling 12.
+- The checker's audit found two small bugs and 13 gaps in its tests. The engine's audit found no wrong answer, but some short lists got no answer at all. Both were fixed.
+- The last review showed that a bug in the engine could change the input the checker reads. Each half now gets its own copy, and that bug is one of the 12 the tests plant.
+
+I can explain how every part works.
+
 ## Limits
 
 **What it reads:** one named, extended IPv4 access list per file. Both lists must have the same name, in the same case. Lines use `permit` or `deny`, then `ip`, `tcp`, `udp` or `icmp`, with addresses as `any`, `host` or a contiguous wildcard and an optional destination port as `eq` or `range`. `remark`, `log` and `log-input` are accepted and do not affect decisions.
