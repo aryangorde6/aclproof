@@ -6,7 +6,11 @@ from typing import get_type_hints
 from unittest.mock import patch
 
 from aclproof.engine import Diagnostic, describe, run
+from aclproof.engine.budget import Budget
+from aclproof.engine.comparison import Finding, _replay
 from aclproof.engine.diagnostics import public_call
+from aclproof.engine.grammar import Packet
+from aclproof.engine.parser import parse
 
 from .test_decide import HEADER, POINT
 
@@ -34,6 +38,28 @@ class Boundary(unittest.TestCase):
                    side_effect=[(8, None, "deny"), (2, None, "permit")]):
             with self.assertRaisesRegex(Diagnostic, "INTERNAL_ERROR request:1:1 internal error, no answer"):
                 run("diff", inputs)
+
+    def test_replay_rejects_inconsistent_findings(self):
+        # §4.5 requires exact references, expected action, category and a
+        # real disagreement. TCP opens on line 2. UDP stays denied on line 3.
+        data = {"old": HEADER + b"deny ip any any",
+                "new": HEADER + b"permit tcp any any\ndeny ip any any"}
+        request = parse("diff", data, float("inf"))
+        tcp, udp = Packet(6, 0, 0, 0), Packet(17, 0, 0, 0)
+        deny, permit = (2, None, "deny"), (2, None, "permit")
+        for fault, category, finding in (
+            ("new reference", "OPENED", Finding(0, tcp, deny, (8, None, "permit"), "deny")),
+            ("expected action", "OPENED", Finding(0, tcp, deny, permit, "permit")),
+            ("category", "CLOSED", Finding(0, tcp, deny, permit, "deny")),
+            ("no change", "CLOSED", Finding(1, udp, deny, (3, None, "deny"), "deny")),
+        ):
+            with self.subTest(fault=fault):
+                # An inconsistent internal finding is a program fault (§4.3).
+                with self.assertRaises(Diagnostic) as caught:
+                    _replay(category, finding, request, Budget(float("inf")))
+                self.assertEqual(str(caught.exception),
+                                 "INTERNAL_ERROR request:1:1 internal error, no answer")
+                self.assertEqual(caught.exception.exit_status, 3)
 
     def test_reserved_tokens_at_ambiguous_positions(self):
         for line, expected in (
