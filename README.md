@@ -6,9 +6,9 @@ Discipline: **Precision** (Code Olympics Winter Championship 2026). Python 3.10 
 
 aclproof compares the old and new firewall rules with a one-line request (the ticket). If the change is wrong, it shows an example packet and the rules responsible.
 
-A second, independently written program checks the proof before aclproof prints the answer. Add `--proof FILE` to save the proof.
+Every answer comes with a proof, and a second, separately written program checks that proof before aclproof prints anything. Add `--proof FILE` to save it.
 
-**[Run the example](#run-it)**. The right number of addresses can reach the web server. But the firewall blocks one requested address and lets in one nobody asked for.
+In the example below, the right number of addresses can reach the web server, yet the firewall blocks one address that was asked for and lets in one that nobody asked for. [Run it yourself](#run-it).
 
 ![Line 10 blocks a packet from 192.0.2.117, which the ticket allows. Line 30 lets in a packet from 198.51.100.117, which the ticket never requested.](docs/demo.gif)
 
