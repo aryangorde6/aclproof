@@ -620,7 +620,8 @@ class OldPython(unittest.TestCase):
         )
         self.assertEqual((result.returncode, result.stdout), (3, b""))
         self.assertEqual(
-            result.stderr, b"aclproof needs Python 3.10 or newer, and this is Python 3.9\n"
+            result.stderr,
+            b"aclproof needs Python 3.10 or newer, and this is Python 3.9" + os.linesep.encode(),
         )
 
 
