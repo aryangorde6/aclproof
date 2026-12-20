@@ -265,6 +265,8 @@ class SavingAProof(CommandLine):
         with mock.patch.object(cli, "open", taken, create=True):
             self.assertNoAnswer(self.save(), 2, self.NOT_SAVED)
         self.assertEqual([self.read(name) for name in names], [b"not yours\n"])
+        # In the same folder, so that the last step is only a change of name.
+        self.assertEqual([os.path.dirname(name) for name in names], [self.folder])
 
 
 class OneRun(CommandLine):

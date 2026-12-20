@@ -145,11 +145,30 @@ class SameCountWrongPackets(Files):
         self.assertTrue(result.stderr.startswith(b"CHECK_FAILED proof:"))
 
 
+class OrderOfTheLines(Files):
+    """Two lines match the same packet, and the one that runs first decides it."""
+
+    def test_file_order_without_numbers_and_number_order_with_them(self):
+        packet = self.file("packet", self.PACKET)
+        for body, verdict, line in (
+            (b"permit tcp any any\ndeny ip any any\n", "PERMIT", "line 2"),
+            (b"deny ip any any\npermit tcp any any\n", "DENY", "line 2"),
+            (b"10 permit tcp any any\n20 deny ip any any\n", "PERMIT", "line 2 (sequence 10)"),
+            (b"20 permit tcp any any\n10 deny ip any any\n", "DENY", "line 3 (sequence 10)"),
+        ):
+            with self.subTest(body=body):
+                result = run_cli("decide", self.file("acl", self.HEADER + body), packet)
+                self.assertEqual((result.returncode, result.stderr), (0, b""))
+                self.assertEqual(result.stdout.decode().splitlines(), [
+                    f"{verdict}: tcp 192.0.2.1 -> 10.0.1.9 port 443", f"decided by {line}",
+                ])
+
+
 class Blocklist(Files):
     """20 blocked sources, 20 blocked destinations, 20 blocked ports, then permit the rest."""
 
     def test_61_lines_need_too_many_regions(self):
-        # 20 separate values cut an axis into 41 parts. Outside the blocked sources and
+        # 20 values with gaps between them cut an axis into 41 parts. Outside the blocked sources and
         # destinations, every gap between them has to be divided again by the ports.
         hosts = range(1, 41, 2)
         old = [f"deny ip host 198.51.100.{i} any" for i in hosts]

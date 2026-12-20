@@ -82,7 +82,10 @@ class Readme(unittest.TestCase):
                     continue
                 result = self.run_command(f"python3 -m aclproof decide {path} examples/packet.txt")
                 self.assertEqual((result.returncode, result.stdout), (2, ""))
-                self.assertEqual(result.stderr.splitlines()[0], answer)
+                first, *hints = result.stderr.splitlines()
+                self.assertEqual((first, len(hints)), (answer, path.endswith("port-name.acl")))
+                for hint in hints:
+                    self.assertIn(f"The port name also gets a second line, `{hint}`.", self.readme)
 
     def test_every_claim_names_tests_that_exist(self):
         rows = table(self.readme, "Claims and their tests")

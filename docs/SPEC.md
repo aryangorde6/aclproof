@@ -185,3 +185,8 @@ Both halves must give the same first diagnostic, so these points are settled her
 10. Blank lines before the header do not count toward the 4,096 body lines. Every line after the header does.
 11. The time limit is always `INDETERMINATE request:1:1 limit time exceeded`.
 12. A first line such as `Current configuration : 75 bytes` is `BAD_HEADER`. The §4.3 dispatch list of what counts as display output is complete, and this line is not in it.
+
+Two more points are about the command line alone:
+
+13. It reads every file, each up to one byte past its limit, before it looks inside any of them. So a file that cannot be read is reported first, even if an earlier file is malformed.
+14. After a `USAGE` failure, or an `UNSUPPORTED_PORT` failure for a port name, it may add one line that starts with `hint: `. The hint is advice and not part of the diagnostic.

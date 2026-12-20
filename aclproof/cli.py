@@ -44,8 +44,9 @@ aclproof: does this firewall change do only what the ticket says?
 OLD, NEW and ACL each hold one `ip access-list extended NAME` block. TICKET and
 PACKET each hold one line. --proof saves the proof once it has been verified.
 
-Exit status: 0 for EXACT, UNCHANGED or a decision; 1 for MISSING, UNEXPECTED or
-CHANGED; 2 when an input is refused; 3 when there is no verified answer.
+Exit status: 0 for EXACT, UNCHANGED or a decision; 1 for MISSING, UNEXPECTED,
+MISSING+UNEXPECTED or CHANGED; 2 when an input is refused or a file cannot be
+read or written; 3 when there is no verified answer.
 """
 
 HEADLINES = {
@@ -156,7 +157,7 @@ def require_same_reading(engine, checker, operation: str, inputs: dict, deadline
 
 def _describe(package, operation: str, inputs: dict, deadline: float):
     try:
-        return package.describe(operation, inputs, deadline=deadline), None
+        return package.describe(operation, dict(inputs), deadline=deadline), None
     except package.Diagnostic as refusal:
         return None, _as_failure(refusal)
 
@@ -166,21 +167,20 @@ def _first_difference(operation: str, left: tuple, right: tuple) -> tuple:
     for role, a, b in zip(ROLES[operation], left, right):
         if a == b:
             continue
-        if a[0] == "acl" and b[0] == "acl" and a[2] == b[2]:
-            for entries, at in ((3, 0), (4, 2)):  # decisions, then warnings
-                for x, y in _pairs(a[entries], b[entries]):
-                    if x != y:
-                        places = [(e[at], e[at + 1]) for e in (x, y) if e is not None]
-                        return (role, *min(places))
-        if a[0] == "ticket" and b[0] == "ticket":
-            return (role, *min(a[2:4], b[2:4]))
-        return role, 1, 1
+        places = []
+        if a[0] == b[0] == "acl" and a[2] == b[2]:  # two readings of a list with one name
+            places += [decision[:2] for decision in _disputed(a[3], b[3])]
+            places += [warning[2:4] for warning in _disputed(a[4], b[4])]
+        elif a[0] == b[0] == "ticket":
+            places += [a[2:4], b[2:4]]
+        return (role, *min(places, default=(1, 1)))
     return ROLES[operation][0], 1, 1
 
 
-def _pairs(a: tuple, b: tuple):
-    for i in range(max(len(a), len(b))):
-        yield (a[i] if i < len(a) else None, b[i] if i < len(b) else None)
+def _disputed(a: tuple, b: tuple) -> set:
+    """Entries that only one side has or, if both have the same ones, those out of order."""
+    moved = {entry for x, y in zip(a, b) if x != y for entry in (x, y)}
+    return set(a) ^ set(b) or moved
 
 
 def _place(operation: str, role: str, line: int, column: int) -> tuple:
@@ -260,14 +260,20 @@ def _proof_not_saved() -> Failure:
 
 
 def save_proof(path: str, proof: bytes) -> None:
-    """Write the whole proof or nothing, so a failed run never leaves half a file."""
+    """Write the whole proof or nothing, so a failed run never leaves half a file.
+
+    The unfinished file has a short name of its own, because adding to a long name
+    could make it too long.
+    """
     if os.path.exists(path) and not os.path.isfile(path):
         raise Stop(_proof_not_saved())  # a pipe or a device must not become a file
-    temporary = f"{path}.{os.getpid()}.part"
+    temporary = os.path.join(os.path.dirname(path), f".aclproof-{os.getpid()}.part")
     created = False
     try:
         with open(temporary, "xb") as stream:  # x: never write into someone else's file
             created = True
+            if os.path.exists(path):  # a private proof stays private when it is replaced
+                os.chmod(temporary, os.stat(path).st_mode & 0o777)
             stream.write(proof)
         os.replace(temporary, path)
     except OSError:
@@ -295,24 +301,25 @@ def check_saved(request: Request, checker):
         raise Stop(_as_failure(refusal)) from None
 
 
-def answer(request: Request, engine, checker):
-    """Find an answer, have it verified, and return the verified result."""
+def answer(request: Request, engine, checker) -> tuple:
+    """Find an answer, have it verified, and return the verified result and its proof.
+
+    Every call gets a dictionary of its own. If the engine changes the one it was
+    given, the checker still reads what was in the files.
+    """
     refuse_to_overwrite_an_input(request)
     inputs = read_inputs(request)
     deadline = time.monotonic() + RUN_SECONDS
     try:
         require_same_reading(engine, checker, request.operation, inputs, deadline)
-        proof = engine.run(request.operation, inputs, deadline=deadline)
-        result = checker.verify(request.operation, inputs, proof, deadline=deadline)
+        proof = engine.run(request.operation, dict(inputs), deadline=deadline)
+        return checker.verify(request.operation, dict(inputs), proof, deadline=deadline), proof
     except checker.Diagnostic as refusal:
         raise Stop(_as_failure(refusal)) from None
     except engine.Diagnostic as refusal:
         if refusal.exit_status == 2:  # it accepted these bytes a moment ago
             raise Stop(_parser_failure(refusal.role, refusal.line, refusal.column)) from None
         raise Stop(_as_failure(refusal)) from None
-    if request.proof_out is not None:
-        save_proof(request.proof_out, proof)
-    return result
 
 
 def main(argv=None, engine=None, checker=None) -> int:
@@ -325,12 +332,15 @@ def main(argv=None, engine=None, checker=None) -> int:
         if checker is None:
             from aclproof import checker
         if request.proof_in is not None:
-            result = check_saved(request, checker)
+            result, proof = check_saved(request, checker), None
         else:
             if engine is None:
                 from aclproof import engine
-            result = answer(request, engine, checker)
-        output = report(result)
+            result, proof = answer(request, engine, checker)
+        output = "".join(f"{line}\n" for line in report(result))
+        warnings = "".join(f"{c} {r}:{n}:{col} {d}\n" for c, r, n, col, d in result.warnings)
+        if request.proof_out is not None:
+            save_proof(request.proof_out, proof)
     except Stop as stop:
         _write(sys.stderr, f"{stop.failure}\n{_hint(stop.failure)}")
         return stop.failure.exit_status
@@ -339,9 +349,8 @@ def main(argv=None, engine=None, checker=None) -> int:
     except Exception:  # a fault in this program must never look like an answer
         _write(sys.stderr, "INTERNAL_ERROR request:1:1 internal error, no answer\n")
         return 3
-    warnings = "".join(f"{c} {r}:{n}:{col} {d}\n" for c, r, n, col, d in result.warnings)
     _write(sys.stderr, warnings)
-    return _deliver("\n".join(output) + "\n", result.exit_status)
+    return _deliver(output, result.exit_status)
 
 
 def _deliver(answer: str, status: int) -> int:
@@ -363,12 +372,19 @@ def _hint(failure: Failure) -> str:
 
 
 def _write(stream, text: str) -> bool:
-    """Write with LF line endings on every platform. Returns whether it worked."""
+    """Write with LF line endings on every platform. Returns whether all of it got out."""
     if stream is None:  # Python's value for an output that was already closed
         return False
+    rest = text.encode("ascii", "backslashreplace")
     try:
         stream.flush()
-        stream.buffer.write(text.encode("ascii", "backslashreplace"))
+        while rest:
+            # An unbuffered output may take only a part. If it is full, it takes
+            # nothing and returns None instead of raising an error.
+            written = stream.buffer.write(rest)
+            if not written:
+                raise OSError("output is full")
+            rest = rest[written:]
         stream.buffer.flush()
     except OSError:
         _abandon(stream)

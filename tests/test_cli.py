@@ -11,6 +11,7 @@ import contextlib
 import hashlib
 import io
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -140,6 +141,18 @@ class Requests(CommandLine):
             outcome = self.run_main("decide", self.acl, path)
             self.assertNoAnswer(outcome, 2, b"IO_ERROR packet:1:1 cannot read input\n")
 
+    def test_a_missing_file_is_reported_before_a_malformed_one(self):
+        # Every file is read before any of them is parsed.
+        missing = os.path.join(self.folder, "missing")
+        for command, role in ((("decide", self.acl, missing), b"packet"),
+                              (("verify", "decide", self.acl, self.packet, missing), b"proof")):
+            with self.subTest(command=command[0]):
+                outcome = self.run_main(
+                    *command, engine=Half(refusal=BAD_PORT), checker=Half(result=BAD_PORT)
+                )
+                self.assertNoAnswer(outcome, 2, b"IO_ERROR %s:1:1 cannot read input\n" % role)
+                self.assertEqual(self.engine.calls + self.checker.calls, [])
+
     def test_one_byte_past_the_limit_is_read_and_no_more(self):
         self.packet = self.write("long.packet", b"x" * 5000)
         self.decide()
@@ -201,6 +214,23 @@ class Disagreement(CommandLine):
         outcome = self.decide(engine=Half(view=ours))
         self.assertNoAnswer(outcome, 3, self.parser_failure(b"acl:2:20"))
 
+    def test_the_earliest_of_several_disputed_places_is_named(self):
+        warned = ("LOGGING_IGNORED", "acl", 2, 20, "log", None, None)
+        for ours, theirs, place in (
+            # A warning on line 2 and a decision on line 3.
+            (acl("acl", decision(2), decision(3, port=(80, 80)), warnings=(warned,)),
+             acl("acl", decision(2), decision(3, port=(81, 81))), b"acl:2:20"),
+            # Two decisions, and the later line runs first.
+            (acl("acl", decision(3, 10), decision(2, 20)),
+             acl("acl", decision(3, 10, "deny"), decision(2, 20, "deny")), b"acl:2:2"),
+            # Only line 9 is disputed. It runs first, so the other lines move up.
+            (acl("acl", decision(9, 10), decision(2, 20), decision(3, 30)),
+             acl("acl", decision(2, 20), decision(3, 30)), b"acl:9:2"),
+        ):
+            with self.subTest(place=place):
+                outcome = self.decide(engine=Half((ours, PACKET)), checker=Half((theirs, PACKET)))
+                self.assertNoAnswer(outcome, 3, self.parser_failure(place))
+
     def test_a_different_packet_has_no_better_place_than_line_1(self):
         ours = (DECIDE_VIEW[0], ("packet", "packet", 17, 1, 2, 443))
         outcome = self.decide(engine=Half(view=ours))
@@ -237,8 +267,40 @@ class Faults(CommandLine):
         self.assertNoAnswer(outcome, 3, b"CHECK_FAILED acl:4:30 verification failed parser\n")
 
     def test_a_crash_gives_no_answer_and_no_traceback(self):
-        outcome = self.decide(checker=Half(result=None))  # report() cannot read None
-        self.assertNoAnswer(outcome, 3, b"INTERNAL_ERROR request:1:1 internal error, no answer\n")
+        saved = os.path.join(self.folder, "web.proof")
+        for broken in ({"point": None, "witnesses": None}, {"warnings": (("BAD",),)}):
+            with self.subTest(broken=broken):
+                result = SimpleNamespace(**{**vars(PERMITTED), **broken})
+                outcome = self.run_main(
+                    "decide", self.acl, self.packet, "--proof", saved, checker=Half(result=result)
+                )
+                self.assertNoAnswer(
+                    outcome, 3, b"INTERNAL_ERROR request:1:1 internal error, no answer\n"
+                )
+                self.assertFalse(os.path.exists(saved))
+
+    def test_neither_half_can_change_what_the_other_one_reads(self):
+        read = []
+
+        class Careless(Half):
+            def see(self, inputs):
+                read.append(dict(inputs))
+                inputs["acl"] = b"something else\n"
+
+            def describe(self, operation, inputs, *, deadline=None):
+                self.see(inputs)
+                return self.view
+
+            def run(self, operation, inputs, *, deadline=None):
+                self.see(inputs)
+                return self.proof
+
+            def verify(self, operation, inputs, proof, *, deadline=None):
+                self.see(inputs)
+                return self.result
+
+        self.decide(engine=Careless(), checker=Careless())
+        self.assertEqual(read, [{"acl": b"acl bytes\n", "packet": b"packet bytes\n"}] * 4)
 
 
 class VerifiedAnswers(CommandLine):
@@ -299,13 +361,17 @@ class VerifiedAnswers(CommandLine):
         self.assertNoAnswer(outcome, 2, b"IO_ERROR proof:1:1 cannot write proof\n")
 
     def test_the_proof_never_replaces_an_input_file(self):
-        link = os.path.join(self.folder, "link.acl")
-        os.symlink(self.acl, link)
-        for target in (self.acl, link):
-            outcome = self.run_main("decide", self.acl, self.packet, "--proof", target)
-            self.assertNoAnswer(outcome, 2, b"IO_ERROR proof:1:1 cannot write proof\n")
-        with open(self.acl, "rb") as stream:
-            self.assertEqual(stream.read(), b"acl bytes\n")
+        for operation, roles in cli.ROLES.items():
+            files = [self.write(f"{operation}-{role}", role.encode()) for role in roles]
+            for role, path in zip(roles, files):
+                os.symlink(path, path + "-symbolic")
+                os.link(path, path + "-hard")
+                for target in (path, path + "-symbolic", path + "-hard"):
+                    with self.subTest(operation=operation, target=os.path.basename(target)):
+                        outcome = self.run_main(operation, *files, "--proof", target)
+                        self.assertNoAnswer(outcome, 2, b"IO_ERROR proof:1:1 cannot write proof\n")
+                        with open(path, "rb") as stream:
+                            self.assertEqual(stream.read(), role.encode())
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
     def test_the_proof_replaces_only_ordinary_files(self):
@@ -322,6 +388,24 @@ class VerifiedAnswers(CommandLine):
         self.run_main("decide", self.acl, self.packet, "--proof", saved)
         self.assertEqual(os.stat(saved).st_mode, os.stat(usual).st_mode)
         self.assertEqual(sorted(os.listdir(self.folder)), ["one.packet", "usual", "web.acl", "web.proof"])
+
+    @unittest.skipUnless(os.name == "posix", "needs POSIX permissions")
+    def test_a_private_proof_stays_private_when_it_is_replaced(self):
+        saved = self.write("web.proof", b"an older proof\n")
+        for mode in (0o600, 0o640, 0o666):
+            with self.subTest(mode=oct(mode)):
+                os.chmod(saved, mode)
+                self.assertEqual(self.run_main(
+                    "decide", self.acl, self.packet, "--proof", saved)[0], 0)
+                self.assertEqual(stat.S_IMODE(os.stat(saved).st_mode), mode)
+
+    @unittest.skipUnless(hasattr(os, "pathconf"), "needs the longest name a folder allows")
+    def test_the_longest_possible_name_can_be_used(self):
+        name = "a" * os.pathconf(self.folder, "PC_NAME_MAX")
+        saved = os.path.join(self.folder, name)
+        self.assertEqual(self.run_main("decide", self.acl, self.packet, "--proof", saved)[0], 0)
+        with open(saved, "rb") as stream:
+            self.assertEqual(stream.read(), b"proof\n")
 
     def test_verify_uses_the_checker_and_never_the_engine(self):
         saved = self.write("web.proof", b"saved\n")
@@ -362,14 +446,36 @@ class SavedProof(CommandLine):
 
     def verify(self, records):
         proof = self.write("proof", "".join(f"{r}\n" for r in records).encode())
-        # A None entry makes `import aclproof.engine` fail, so using it would show.
-        with mock.patch.dict(sys.modules, {"aclproof.engine": None}):
-            out, err = io.TextIOWrapper(io.BytesIO()), io.TextIOWrapper(io.BytesIO())
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                status = cli.main(["verify", "check", *self.files, proof])
+        out, err = io.TextIOWrapper(io.BytesIO()), io.TextIOWrapper(io.BytesIO())
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = cli.main(["verify", "check", *self.files, proof])
         return status, out.buffer.getvalue(), err.buffer.getvalue()
 
-    def test_an_honest_proof_is_accepted_without_the_engine(self):
+    def test_every_operation_is_verified_on_a_copy_without_the_engine(self):
+        package = os.path.join(self.folder, "aclproof")
+        shutil.copytree(os.path.join(REPO_ROOT, "aclproof"), package,
+                        ignore=shutil.ignore_patterns("engine", "__pycache__"))
+        self.assertNotIn("engine", os.listdir(package))
+
+        def program(home, *arguments):
+            command = [sys.executable, "-m", "aclproof", *arguments]
+            result = subprocess.run(command, cwd=home, capture_output=True, timeout=30)
+            return result.returncode, result.stdout, result.stderr
+
+        proof = os.path.join(self.folder, "proof")
+        old, new, ticket = self.files
+        packet = self.write("packet", b"tcp 192.0.2.1 10.0.1.9 443\n")
+        for status, operation, *files in (
+            (1, "check", old, new, ticket), (1, "diff", old, new), (0, "decide", new, packet),
+        ):
+            with self.subTest(operation=operation):
+                answer = program(REPO_ROOT, operation, *files, "--proof", proof)
+                self.assertEqual(answer[0], status)
+                self.assertEqual(program(self.folder, "verify", operation, *files, proof), answer)
+                # The copy really has no engine: it cannot find an answer of its own.
+                self.assertEqual(program(self.folder, operation, *files)[:2], (3, b""))
+
+    def test_an_honest_proof_is_accepted(self):
         status, out, err = self.verify(self.records)
         self.assertEqual((status, err), (1, b""))
         self.assertEqual(
@@ -427,6 +533,48 @@ class BrokenOutput(unittest.TestCase):
         with open("/dev/full", "wb") as full:
             result = self.run_program(*self.EXACT, stdout=full, stderr=subprocess.PIPE)
         self.assertEqual((result.returncode, result.stderr), (2, self.LOST))
+
+    @unittest.skipUnless(os.name == "posix", "needs a pipe that does not wait")
+    def test_a_full_pipe_that_does_not_wait_loses_the_answer_and_says_so(self):
+        # Unbuffered, Python does not raise an error here. It returns how much was taken.
+        for unbuffered in ("", "1"):
+            for room in (0, 4096):
+                with self.subTest(unbuffered=unbuffered, room=room):
+                    read_end, write_end = os.pipe()
+                    self.addCleanup(os.close, read_end)
+                    self.addCleanup(os.close, write_end)
+                    os.set_blocking(write_end, False)
+                    with contextlib.suppress(BlockingIOError):
+                        while True:
+                            os.write(write_end, b"x" * 4096)
+                    os.read(read_end, room)
+                    result = self.run_program(
+                        *self.EXACT, stdout=write_end, stderr=subprocess.PIPE,
+                        env={**os.environ, "PYTHONUNBUFFERED": unbuffered},
+                    )
+                    expected = (0, b"") if room else (2, self.LOST)
+                    self.assertEqual((result.returncode, result.stderr), expected)
+
+    def test_an_output_that_takes_a_few_bytes_at_a_time_gets_all_of_them(self):
+        class Slow(io.RawIOBase):
+            taken = b""
+
+            def writable(self):
+                return True
+
+            def write(self, data):
+                self.taken += bytes(data[:7])
+                return len(data[:7])
+
+        for limit, worked in ((None, True), (21, False)):
+            output = Slow()
+            if limit is not None:
+                real = output.write
+                output.write = lambda data: None if len(output.taken) >= limit else real(data)
+            stream = SimpleNamespace(flush=lambda: None, buffer=output, fileno=output.fileno)
+            with self.subTest(limit=limit):
+                self.assertEqual(cli._write(stream, "a verdict and its reasons\n"), worked)
+                self.assertEqual(output.taken, b"a verdict and its reasons\n"[:limit])
 
     @unittest.skipUnless(os.name == "posix", "needs a POSIX shell")
     def test_an_output_is_closed(self):

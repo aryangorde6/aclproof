@@ -1,9 +1,9 @@
-"""Twelve bugs, planted one at a time in a copy of the program.
+"""Thirteen bugs, planted one at a time in a copy of the program.
 
-Eleven go into the engine. For each one this file shows three things: the real
+Twelve go into the engine. For each one this file shows three things: the real
 program gives the right answer, the broken engine on its own gives a different
 one, and the whole program with the broken engine prints no answer at all,
-because the checker refuses the proof. The twelfth goes into the checker, and a
+because the checker refuses the proof. The thirteenth goes into the checker, and a
 forged proof shows the difference.
 
 The right answers are worked out by hand from the lists, not copied from a run.
@@ -161,6 +161,22 @@ ENGINE_BUGS = (
         "check", WRONG_CHANGE,
         1, "MISSING+UNEXPECTED: ",
     ),
+    Bug(
+        "a last line without a line ending is cut out of the input itself",
+        "engine/proof.py", "    request = parse(operation, inputs, end)\n",
+        "    for role, raw in list(inputs.items()):\n"
+        "        inputs[role] = raw[:raw.rfind(b'\\n') + 1] or raw\n"
+        "    request = parse(operation, inputs, end)\n",
+        "check",
+        # Without its last line the new list does exactly what the ticket asks.
+        {
+            "old": DENY_ALL,
+            "new": HEADER + "permit tcp any any\npermit udp any any eq 53",
+            "ticket": "permit tcp any any\n",
+        },
+        1, "UNEXPECTED: traffic outside the ticket changed\n"
+        "UNEXPECTED: udp 0.0.0.0 -> 0.0.0.0 port 53\n",
+    ),
 )
 
 # The checker looks only at the lowest packet of a region, not at all of it.
@@ -213,8 +229,8 @@ class PlantedBugs(unittest.TestCase):
             [sys.executable, *arguments], cwd=home, capture_output=True, text=True, timeout=30
         )
 
-    def test_eleven_engine_bugs_never_reach_the_user(self):
-        self.assertEqual(len(ENGINE_BUGS), 11)
+    def test_twelve_engine_bugs_never_reach_the_user(self):
+        self.assertEqual(len(ENGINE_BUGS), 12)
         real = self.program()
         for bug in ENGINE_BUGS:
             with self.subTest(bug=bug.name):

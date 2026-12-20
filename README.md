@@ -4,7 +4,7 @@
 
 Discipline: **Precision** (Code Olympics Winter Championship 2026). Python 3.10 or newer, standard library only, nothing to install, no network.
 
-aclproof compares a firewall's old access list, its new one and a one-line ticket. If the change is wrong, it names a packet that shows it and the lines responsible. It also writes a proof of every answer, and a second, separately written program checks that proof before anything is printed.
+aclproof compares a firewall's old access list, its new one and a one-line ticket. If the change is wrong, it names a packet that shows it and the lines responsible. Behind every answer is a proof, and a second, separately written program checks that proof before anything is printed. Add `--proof FILE` to keep it.
 
 ## Would you approve this change?
 
@@ -40,7 +40,7 @@ $ echo $?
 1
 ```
 
-One address that was asked for is blocked, and one that nobody asked for gets in. Exit status 1 means "the change is wrong", not a crash. Without those two lines the change is right:
+One address that was asked for is blocked, and one that nobody asked for gets in. Exit status 1 means "the change is wrong", not a crash. Without the lines numbered 10 and 30 the change is right:
 
 ```console
 $ python3 -m aclproof check examples/old.acl examples/fixed.acl examples/ticket.txt
@@ -61,15 +61,15 @@ On Windows, type `python` where this page says `python3`.
 | Command | Question it answers |
 |---|---|
 | `check OLD NEW TICKET` | Does the change do what the ticket says, and nothing else? |
-| `diff OLD NEW` | Which packets do the two lists decide differently? |
+| `diff OLD NEW` | Do the two lists decide any packet differently? It names the first one opened and the first one closed |
 | `decide ACL PACKET` | Which line decides this packet? |
 | `verify OPERATION FILES... PROOF` | Does a saved proof hold? This runs the checker alone |
 
 | Exit status | Meaning |
 |---|---|
 | 0 | `EXACT`, `UNCHANGED`, or the decision for one packet |
-| 1 | `MISSING`, `UNEXPECTED` or `CHANGED` |
-| 2 | An input was refused, or something could not be read or written. The message gives the file, line and byte column |
+| 1 | `MISSING`, `UNEXPECTED`, `MISSING+UNEXPECTED` or `CHANGED` |
+| 2 | An input was refused, or something could not be read or written. The message says which one (such as `new`), the line and the byte column |
 | 3 | No verified answer: the proof failed, or a size or time limit was reached |
 
 ## Run the tests
@@ -80,7 +80,7 @@ One command runs all of them, from the repository root:
 python3 -m unittest
 ```
 
-There are 327 tests, and they take about half a minute.
+There are 336 tests, and they take about half a minute.
 
 ## Try to break it
 
@@ -97,6 +97,8 @@ Each of these files except `/dev/zero` is in the repository. Run one with `pytho
 | `/dev/zero` | Huge: a file that never ends | `INPUT_TOO_LARGE acl:1:1048577 input byte limit exceeded` |
 | `examples/broken/half-numbered.acl` | Ambiguous: only some lines are numbered, so there is no single order | `MIXED_SEQUENCE acl:3:1 mixed sequence numbering` |
 | `examples/broken/repeated-line.acl` | Ambiguous: a router may ignore the repeated line | `DUPLICATE_ACE acl:4:4 decision first used at 2:4` |
+
+The port name also gets a second line, `hint: write the port number instead`.
 
 One odd input is answered, with a warning, because Cisco documents what it means. `192.0.2.5 0.0.0.255` covers the whole network and not just address 5:
 
@@ -147,25 +149,25 @@ A test fails if a name in this table stops existing, or if a command on this pag
 | Claim | Tests |
 |---|---|
 | The wrong list above permits 256 addresses, and both mistakes are found | `tests.test_review_cases.SameCountWrongPackets` |
-| Numbered lines run in number order, and unnumbered ones in file order | `tests.checker.test_describe.DescribeTest` |
+| Numbered lines run in number order, and unnumbered ones in file order | `tests.test_review_cases.OrderOfTheLines`, `tests.checker.test_describe.DescribeTest` |
 | Answers match a brute-force check of small random lists | `tests.engine.test_referee.Referee`, `tests.checker.test_end_to_end.HonestProofTest`, `tests.hostile.test_changes.Changes.test_seeded_check_against_first_match` |
 | A valid proof altered in each field, record and length in turn is refused | `tests.checker.test_end_to_end.AlteredProofTest` |
 | A proof altered at random never gives a different answer | `tests.test_agreement.AlteredProofs` |
 | The two parsers give the same answer on 4,000 files with one mistake each | `tests.test_agreement.SameReading` |
 | The engine and the checker do not import each other | `tests.test_boundary.Independence` |
 | If the two read a file differently, there is no answer | `tests.test_cli.Disagreement` |
-| With any of 11 bugs planted in the engine, the program gives no answer instead of a wrong one. A bug planted in the checker is caught by a forged proof | `tests.test_planted_bugs.PlantedBugs` |
-| `verify` works without the engine | `tests.test_cli.SavedProof` |
+| With any of 12 bugs planted in the engine, the program gives no answer instead of a wrong one. A bug planted in the checker is caught by a forged proof | `tests.test_planted_bugs.PlantedBugs` |
+| `verify` works on a copy with the engine deleted | `tests.test_cli.SavedProof` |
 | Lists with a different port on each of 100 lines, or 50 ports shared by 100 servers, get an answer | `tests.engine.test_services` |
 | Protocols other than TCP, UDP and ICMP are covered | `tests.engine.test_compare.Comparisons.test_only_other`, `tests.test_cli.SavedProof.test_leaving_out_the_other_protocols_is_rejected` |
-| The first and last address and port of a range are handled | `tests.checker.test_verify.FarEdgeTest`, `tests.engine.test_decide.Decide.test_packet_classes` |
+| The first and last address and port of a range are handled | `tests.checker.test_verify.FarEdgeTest`, `tests.engine.test_decide.Decide.test_packet_classes`, `tests.engine.test_decide.Decide.test_implicit_deny_and_address_edges` |
 | Empty, malformed, huge and ambiguous files are refused at the exact byte | `tests.test_review_cases.FourKindsOfJudgeInput`, `tests.hostile.test_inputs.Inputs` |
 | False proofs written by hand from the spec are refused, and true ones accepted | `tests.hostile.test_proofs.Proofs` |
 | An unexpected fault gives exit 3, with no answer and no traceback | `tests.test_cli.Faults`, `tests.engine.test_boundary.Boundary` |
 | If the answer cannot be written, the exit status is 2 and not a verdict | `tests.test_cli.BrokenOutput` |
 | Running out of time, regions, comparisons or proof size gives exit 3 and no answer | `tests.engine.test_limits.Limits`, `tests.checker.test_verify.LimitTest`, `tests.test_cli_edges.OneRun` |
-| A 61-line blocklist needs too many regions, and the program says so | `tests.test_review_cases.Blocklist` |
-| `--proof` does not overwrite an input file | `tests.test_cli.VerifiedAnswers.test_the_proof_never_replaces_an_input_file` |
+| A 61-line blocklist of scattered values needs too many regions, and the program says so | `tests.test_review_cases.Blocklist` |
+| `--proof` does not overwrite an input file, under its own name or through a link | `tests.test_cli.VerifiedAnswers.test_the_proof_never_replaces_an_input_file` |
 | Python 3.9 gets one clear line and not a syntax error | `tests.test_cli.OldPython` |
 | One command finds every test file | `tests.test_boundary.OneCommandRunsEverything` |
 | The commands and answers on this page are real | `tests.test_readme.Readme` |
@@ -174,17 +176,17 @@ A test fails if a name in this table stops existing, or if a command on this pag
 
 - **Refuse, don't guess.** A wrong "looks fine" is the worst thing this tool could say, so it refuses whatever it does not model and says where.
 - **Compare whole lists, not typed commands.** If you type a line that repeats an existing one under a new number, the router makes no change ([Cisco's description](https://www.cisco.com/c/en/us/td/docs/routers/ios/config/17-x/sec-vpn/b-security-vpn/m_sec-acl-seq-num.html)). So aclproof compares the lists as saved, and refuses repeated lines.
-- **Two programs, on purpose.** There are two parsers and two ways of finding the first match. That is duplicated work, but a mistake in one has to appear in the other too before it can reach you. The tests plant 11 bugs in the engine, one at a time, and each time the program refuses to answer.
+- **Two programs, on purpose.** There are two parsers and two ways of finding the first match. That is duplicated work, but it means that a mistake in one half should be caught by the other. The tests plant 12 bugs in the engine, one at a time, and each time the program refuses to answer. In one of them the engine changes its own input, so each half gets its own copy.
 - **Read the ticket as a rule.** Inside the ticket, the new list must do what the ticket says. Everywhere else it must do what the old list did. A ticket is one line, written like a line of an access list.
 - **Count every protocol.** `permit ip` covers 256 protocols, not just TCP and UDP. The 253 besides TCP, UDP and ICMP are tracked as one group, and protocol 47 stands for them in the output.
 
 ## Limits
 
-**What it reads:** one named, extended IPv4 access list per file. Lines use `permit` or `deny`, then `ip`, `tcp`, `udp` or `icmp`, with addresses as `any`, `host` or a contiguous wildcard and an optional destination port as `eq` or `range`. `remark`, `log` and `log-input` are accepted and do not affect decisions.
+**What it reads:** one named, extended IPv4 access list per file. Both lists must have the same name, in the same case. Lines use `permit` or `deny`, then `ip`, `tcp`, `udp` or `icmp`, with addresses as `any`, `host` or a contiguous wildcard and an optional destination port as `eq` or `range`. `remark`, `log` and `log-input` are accepted and do not affect decisions.
 
-**What it refuses:** standard, numbered and IPv6 lists, source ports, port names other than `www`, ICMP types, `established`, fragments, time ranges, object groups and a whole device configuration. To print a single list on a router, use `show running-config | section ^ip access-list extended WEB$` with your list's name.
+**What it refuses:** standard and IPv6 lists, lists that have a number instead of a name (numbered lines inside a named list are fine), source ports, port names other than `www`, ICMP types, `established`, fragments, time ranges, object groups and a whole device configuration. To print a single list on a router, use `show running-config | section ^ip access-list extended WEB$` with your list's name.
 
-**Size:** up to 1 MiB and 4,096 lines per list, and 5 seconds of work per run, not counting the wait for an input to arrive. On my laptop (Intel i5-10210U, Python 3.14), `tools/benchmark.py` gets answers for 2,000-line lists in about 0.9 s and 4,000-line lists in about 1.8 s. Its lists are easy ones. The number of regions depends on how the rules cross more than on how many there are. The hardest lists are blocklists, because blocked sources, destinations and ports multiply: 20 of each and a `permit ip any any`, 61 lines in all, need more than the limit of 20,000. The result is then `INDETERMINATE` with exit 3. Of the office-style lists I made up, every one of 200 to 300 lines got an answer, a few of 400 lines did not, and longer ones fail more often.
+**Size:** up to 1 MiB and 4,096 lines per list, counting comments and blank lines, up to 4,096 bytes for a ticket or packet, and 5 seconds of work per run, not counting the wait for an input to arrive. On my laptop (Intel i5-10210U, Python 3.14), `tools/benchmark.py` gets answers for 2,000-line lists in about 0.9 s and 4,000-line lists in about 1.8 s. Its lists are easy ones. The number of regions depends on how the rules cross more than on how many there are. The hardest lists are blocklists, because blocked sources, destinations and ports multiply: 20 of each, scattered, and a `permit ip any any`, 61 lines in all, need more than the limit of 20,000. The result is then `INDETERMINATE` with exit 3. Long lists of overlapping networks can run out too.
 
 **What the tests cannot prove:**
 
