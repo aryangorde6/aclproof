@@ -65,18 +65,18 @@ class Axis:
             if low + 1 != high:
                 self.unique_points = False
 
-    def balanced_cut(self, interval: Interval, active: int, budget: Budget) -> int | None:
+    def balanced_cut(self, interval: Interval, active_count: int, budget: Budget) -> int | None:
         # A sorted run of distinct hosts or ports would otherwise create a
         # linear spine. Cut at the median only if every point between the
         # endpoints is active, so this boundary is already necessary.
-        if not self.unique_points or active < 2:
+        if not self.unique_points or active_count < 2:
             return None
         budget.examine()
         low, high = interval
         keys = self.starts.keys
         first = bisect_left(keys, low)
-        if bisect_left(keys, high) - first == active:
-            return keys[first + active // 2]
+        if bisect_left(keys, high) - first == active_count:
+            return keys[first + active_count // 2]
         return None
 
     def overlaps(self, low: int, high: int) -> int:
@@ -85,17 +85,20 @@ class Axis:
         ended = self.ends.masks[bisect_right(self.ends.keys, low)]
         return started & ~ended
 
-    def cut_cost(self, edge: int, active: int, budget: Budget) -> tuple[int, int]:
+    def cut_cost(self, edge: int, active_mask: int, budget: Budget) -> tuple[int, int]:
         # Active rules already intersect the parent. A rule [a,b) reaches
         # the low child iff a < edge and the high child iff b > edge (§4.5).
         budget.examine()
-        low = active & self.starts.masks[bisect_left(self.starts.keys, edge)]
-        high = active & ~self.ends.masks[bisect_right(self.ends.keys, edge)]
-        both = (low & high).bit_count()
-        shared = (active & self.boundaries[edge]).bit_count()
-        # Prefer a smaller worst child. Charge extra for duplicating a rule
-        # and credit each boundary settled by this cut. Ties favor less copying.
-        return max(low.bit_count(), high.bit_count()) + both - shared, both
+        low_mask = active_mask & self.starts.masks[bisect_left(self.starts.keys, edge)]
+        high_mask = active_mask & ~self.ends.masks[bisect_right(self.ends.keys, edge)]
+        larger_child = max(low_mask.bit_count(), high_mask.bit_count())
+        copies = (low_mask & high_mask).bit_count()
+        shared = (active_mask & self.boundaries[edge]).bit_count()
+        # Minimize the larger child, penalize copies and reward boundaries
+        # settled together. For [2,4), [0,4), [4,8), cutting at 4 scores
+        # 2 + 0 - 3 = -1. Cutting at 2 copies [0,4) and scores 3 + 1 - 1 = 3.
+        # Fewer copies break ties.
+        return larger_child + copies - shared, copies
 
 
 class Index:
@@ -113,24 +116,24 @@ class Index:
                      for i in range(3)]
 
     def varying_axes(self) -> int:
-        # One range plus a wildcard contribute at most four endpoints.
-        # More require different restricted ranges on the same axis.
+        # One restricted interval plus the full domain give at most four
+        # endpoints. Count axes that must have multiple restricted intervals.
         return sum(len(axis.boundaries) > 4 for axis in self.axes)
 
     def resolve(self, root: str, box: Box, budget: Budget) -> Winner | Split:
         # Charge each indexed lookup, then the single winning candidate.
         budget.examine()
-        mask = self.roots[root]
+        active_mask = self.roots[root]
         for axis, (low, high) in zip(self.axes, box):
-            if not mask:
+            if not active_mask:
                 return IMPLICIT
             budget.examine()
-            mask &= axis.overlaps(low, high)
-        if not mask:
+            active_mask &= axis.overlaps(low, high)
+        if not active_mask:
             return IMPLICIT
 
         budget.examine()
-        i = (mask & -mask).bit_length() - 1
+        i = (active_mask & -active_mask).bit_length() - 1
         # Only split a partial first intersection (§4.5). Equal costs keep
         # the first edge in axis order, then low before high.
         best = None
@@ -138,13 +141,13 @@ class Index:
         for k, ((low, high), interval) in enumerate(zip(box, self.boxes[i])):
             for edge in interval:
                 if low < edge < high:
-                    cost = self.axes[k].cut_cost(edge, mask, budget)
+                    cost = self.axes[k].cut_cost(edge, active_mask, budget)
                     if best_cost is None or cost < best_cost:
                         best = Split(k, edge)
                         best_cost = cost
         if best is not None:
             k = best.axis
-            middle = self.axes[k].balanced_cut(box[k], mask.bit_count(), budget)
+            middle = self.axes[k].balanced_cut(box[k], active_mask.bit_count(), budget)
             return best if middle is None else Split(k, middle)
         rule = self.rules[i]
         return rule.line, rule.seq, rule.action
