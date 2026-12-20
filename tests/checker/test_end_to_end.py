@@ -2,6 +2,7 @@
 
 import json
 import random
+from hashlib import sha256
 from itertools import product
 
 from aclproof.checker import describe, verify
@@ -122,20 +123,24 @@ class AlteredProofTest(CheckerTestCase):
     """No single alteration of a valid proof may still be accepted."""
 
     # The proof has splits on all three axes, two warnings and two witnesses.
+    operation = "check"
     inputs = {
         "old": HEADER + b"10 permit tcp 10.0.0.0 0.0.0.3 any eq 22 log\n20 deny ip any any\n",
         "new": HEADER + b"10 permit tcp any host 10.0.0.9 eq 80\n20 deny ip any any\n",
         "ticket": b"permit tcp 10.0.0.1 0.0.0.3 host 10.0.0.9 range 80 81\n",
     }
 
+    def valid_records(self):
+        return produce(self.operation, self.inputs)
+
     def setUp(self):
-        self.records = produce("check", self.inputs)
-        verify("check", self.inputs, encode(self.records))
+        self.records = self.valid_records()
+        verify(self.operation, self.inputs, encode(self.records))
 
     def assert_refused(self, records):
         if records == self.records:
             return  # two equal neighbours were swapped
-        found = self.refusal(verify, "check", self.inputs, encode(records))
+        found = self.refusal(verify, self.operation, self.inputs, encode(records))
         self.assertEqual((found.code, found.exit_status), ("CHECK_FAILED", 3))
 
     def test_the_proof_exercises_every_record_kind(self):
@@ -184,10 +189,44 @@ class AlteredProofTest(CheckerTestCase):
     def test_every_truncation(self):
         proof = encode(self.records)
         for length in range(len(proof)):
-            found = self.refusal(verify, "check", self.inputs, proof[:length])
+            found = self.refusal(verify, self.operation, self.inputs, proof[:length])
             at_boundary = length == 0 or proof[length - 1 : length] == b"\n"
             reason = "coverage" if at_boundary else "format"
             line = proof.count(b"\n", 0, length) + 1
             self.assertEqual(
                 str(found), f"CHECK_FAILED proof:{line}:1 verification failed {reason}"
             )
+
+
+class AlteredDiffProofTest(AlteredProofTest):
+    """The same for `diff`, which has no ticket and its own two findings."""
+
+    operation = "diff"
+    inputs = {role: AlteredProofTest.inputs[role] for role in ("old", "new")}
+
+
+class AlteredDecideProofTest(AlteredProofTest):
+    """The same for `decide`, whose proof is one point and no regions."""
+
+    operation = "decide"
+    inputs = {
+        "acl": HEADER + b"10 permit tcp 10.0.0.1 0.0.0.3 any eq 22 log\n20 deny ip any any\n",
+        "packet": b"tcp 10.0.0.2 10.0.0.9 22\n",
+    }
+
+    def valid_records(self):
+        """Written by hand from §4.4, because the test producer has no `decide`."""
+        sizes = [(role, len(data), sha256(data).hexdigest()) for role, data in self.inputs.items()]
+        return [
+            as_json("header", 1, 2, "decide", "WEB", "ipv4-unfragmented-v1"),
+            *(as_json("input", *size) for size in sizes),
+            as_json("point", 6, 0x0A000002, 0x0A000009, 22, 2, 10, "permit"),
+            as_json("warning", "acl", 2, 15, "MASKED_ADDRESS", "source", 0x0A000000, 0x0A000003),
+            as_json("warning", "acl", 2, 42, "LOGGING_IGNORED", "log", None, None),
+            as_json("summary", "PERMIT", None, 0, 2, 0),
+            as_json("end"),
+        ]
+
+    def test_the_proof_exercises_every_record_kind(self):
+        kinds = {json.loads(record)[0] for record in self.records}
+        self.assertEqual(kinds, {"header", "input", "point", "warning", "summary", "end"})
