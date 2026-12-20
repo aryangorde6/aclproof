@@ -261,42 +261,40 @@ def _check_findings(
     witnesses: tuple[tuple, ...],
     summary: tuple,
 ) -> None:
-    """Match the closing records: warnings, witnesses, summary, end.
-
-    Reading a later section while a record is due means that record is missing.
-    One more of the same kind means a surplus record. Both are named after the
-    section. Any other kind is out of order, which is coverage.
-    """
+    """Match the closing records: warnings, witnesses, summary, end."""
+    rows = tuple(
+        (w.role, w.line, w.column, w.code, w.field, w.low, w.high) for w in warnings
+    )
     record = reader.read()
-    for warning in warnings:
-        if record.kind in ("witness", "summary"):
-            raise rejected(record.line, "warning")
-        _require_kind(record, "warning")
-        expected = (
-            warning.role, warning.line, warning.column, warning.code,
-            warning.field, warning.low, warning.high,
-        )  # fmt: skip
-        _require(record, expected, "warning")
-        record = reader.read()
-    if record.kind == "warning":
-        raise rejected(record.line, "warning")
-
-    for witness in witnesses:
-        if record.kind == "summary":
-            raise rejected(record.line, "witness")
-        _require_kind(record, "witness")
-        _require(record, witness, "witness")
-        record = reader.read()
-    if record.kind == "witness":
-        raise rejected(record.line, "witness")
-
-    _require_kind(record, "summary")
-    _require(record, summary, "summary")
-    record = reader.read()
-    if record.kind == "summary":
-        raise rejected(record.line, "summary")
+    record = _check_section(reader, record, "warning", rows, ("witness", "summary"))
+    record = _check_section(reader, record, "witness", witnesses, ("summary",))
+    record = _check_section(reader, record, "summary", (summary,), ())
     _require_kind(record, "end")
     reader.expect_end_of_proof()
+
+
+def _check_section(
+    reader: ProofReader,
+    record: Record,
+    kind: str,
+    expected_rows: tuple[tuple, ...],
+    later_kinds: tuple[str, ...],
+) -> Record:
+    """Match all records of one kind and return the record that follows them.
+
+    A later kind while a record is still due means that record is missing. One
+    more of the same kind at the end is a surplus record. Both are reported
+    under this kind. Anything else is out of order, which is coverage.
+    """
+    for expected in expected_rows:
+        if record.kind in later_kinds:
+            raise rejected(record.line, kind)
+        _require_kind(record, kind)
+        _require(record, expected, kind)
+        record = reader.read()
+    if record.kind == kind:
+        raise rejected(record.line, kind)
+    return record
 
 
 def _require_kind(record: Record, kind: str) -> None:
