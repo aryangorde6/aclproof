@@ -2,6 +2,8 @@
 
 **Does this firewall change do only what the ticket says?**
 
+**[Watch the demo video (2 min 23 s)](https://youtu.be/wtYC_G9p0B4)**
+
 Discipline: **Precision** (Code Olympics Winter Championship 2026). Python 3.10 or newer, standard library only, nothing to install, no network.
 
 aclproof compares the old and new firewall rules with a one-line request (the ticket). If the change is wrong, it shows an example packet and the rules responsible.
@@ -10,7 +12,7 @@ Every answer comes with a proof, and a second, separately written program checks
 
 In the example below, the right number of addresses can reach the web server, yet the firewall blocks one address that was asked for and lets in one that nobody asked for. [Run it yourself](#run-it).
 
-![Line 10 blocks a packet from 192.0.2.117, which the ticket allows. Line 30 lets in a packet from 198.51.100.117, which the ticket never requested.](docs/demo.gif)
+[![Line 10 blocks a packet from 192.0.2.117, which the ticket allows. Line 30 lets in a packet from 198.51.100.117, which the ticket never requested.](docs/demo.gif)](https://youtu.be/wtYC_G9p0B4)
 
 ## Would you approve this change?
 
@@ -214,6 +216,8 @@ I ran this project alone, and AI tools wrote the code under my direction. I ran 
 - ChatGPT wrote 100 test cases from the spec. 99 matched the program, and the other one showed a gap in the spec, now settled as ruling 12.
 - The checker's audit found two small bugs and 13 gaps in its tests. The engine's audit found no wrong answer, but some short lists got no answer at all. Both were fixed.
 - The last review showed that a bug in the engine could change the input the checker reads. Each half now gets its own copy, and that bug is one of the 12 the tests plant.
+
+The demo video's voice is from ElevenLabs. Claude Code and Codex built the video from real runs of the program.
 
 I can explain how every part works.
 
